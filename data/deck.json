@@ -1,17 +1,17 @@
 {
   "copper": {
-    "straight_h": 8,
-    "straight_v": 8,
-    "elbow_a": 5,
-    "elbow_b": 5,
-    "tee": 3,
-    "cap": 3
+    "straight_h": 12,
+    "straight_v": 12,
+    "elbow_a": 9,
+    "elbow_b": 9,
+    "tee": 5,
+    "cap": 5
   },
   "lead": {
-    "straight_h": 8,
-    "straight_v": 8,
-    "elbow_a": 5,
-    "elbow_b": 5,
+    "straight_h": 6,
+    "straight_v": 6,
+    "elbow_a": 4,
+    "elbow_b": 4,
     "tee": 3,
     "cap": 3
   },
