@@ -52,7 +52,10 @@ The number of each card is set in [data/deck.json](data/deck.json) (see [Changin
 
 Cards always stay upright. They can be turned end for end and nothing else, so a straight is always
 across or always up and down, each elbow keeps its own bend, and a T is upright or upside down.
-Pipes must join properly, and no card may be played so that it completely blocks a pipeline.
+Pipes must join properly, and no card may be played that makes a pipeline impossible to finish:
+for example, leading into a walled-in corner where it can never turn to face the spout, or one too
+small for the length needed. This applies to leaks played on opponents too. Only spots that keep a
+way to win light up.
 
 **Your turn.** Everyone is dealt 5 cards. At the start of your turn you draw up to 6, then play one card:
 

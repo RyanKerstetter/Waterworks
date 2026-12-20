@@ -92,7 +92,7 @@ export function showRules(minLength?: number) {
       null,
       h('li', null, h('b', null, 'Copper '), 'never leaks. ', h('b', null, 'Lead '), 'can be leaked on. ', h('b', null, 'Leaky '), 'cards are lead pipes that already leak.'),
       h('li', null, 'Cards always stay upright. They can be turned end for end, nothing else: a straight is either across or up and down, each elbow always bends its own way, and a T is upright or upside down.'),
-      h('li', null, 'Pipes must join properly, and no card may be played so that it completely blocks a pipeline.'),
+      h('li', null, 'Pipes must join properly, and no card may be played that makes a pipeline impossible to finish: for example, leading into a walled-in corner where it can never turn to face the spout, or one too small for the length needed. Only spots that keep a way to win light up.'),
     ),
     h('h3', null, 'Your turn'),
     h('p', null, 'You draw up to 6 cards at the start of your turn. Then play one card (you are back to 5):'),

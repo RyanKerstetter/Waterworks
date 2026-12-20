@@ -166,26 +166,86 @@ export function hasOpenEnd(board: Board, k: string): boolean {
   return false;
 }
 
-const BUILD: [Shape, number][] = [
-  ['straight_h', 0],
-  ['straight_v', 0],
-  ['elbow_a', 0],
-  ['elbow_a', 2],
-  ['elbow_b', 0],
-  ['elbow_b', 2],
-  ['tee', 0],
-  ['tee', 2],
-];
+/** Most search steps spent on one walled-in pocket before giving the play the benefit of the doubt. */
+const WIN_SEARCH_BUDGET = 20000;
 
 /**
- * No card may completely block a pipeline: some open end (past a leak counts, since the
- * leak can be repaired) must still have room for another pipe.
+ * The pipeline can still be finished. From some open end there must be a route through empty
+ * squares that ends in a pipe pointing right into a free square for the spout, with at least
+ * `minLength` pipe cards from the spigot. Squares in front of the other open ends stay free for
+ * their caps. Open ends past a leak count, since the leak can be repaired.
+ *
+ * The board is endless, so only a pocket walled in by the pipeline itself can make this fail:
+ * a route that can get out past the edge of the pipeline always works. Pockets are searched
+ * square by square.
  */
-export function canExtend(board: Board): boolean {
-  for (const k of socketCells(board, true)) {
-    for (const [shape, rot] of BUILD) if (canPlaceShape(board, k, shape, rot)) return true;
+export function canStillWin(board: Board, minLength: number): boolean {
+  const sockets = socketCells(board, true);
+  if (!sockets.size) return false;
+  const dist = distances(board);
+  const b = boardBounds(board);
+  const outside = (k: string) => {
+    const { x, y } = parseKey(k);
+    return x < b.minX - 1 || x > b.maxX + 1 || y < b.minY - 1 || y > b.maxY + 1;
+  };
+  // Squares a new route may use: empty and not needed for another end's cap.
+  const free = (k: string) => !board[k] && !sockets.has(k);
+
+  for (const start of sockets) {
+    const into = capSides(board, start);
+    const from = [0, 1, 2, 3].filter((d) => into & bit(d));
+    if (from.length !== 1) continue; // two ends meet here: it can only be capped
+    const first = (dist.get(neighbor(start, from[0])) ?? 0) + 1; // pipe cards up to a piece at start
+    if (routeFrom(start, first, minLength, free, outside)) return true;
   }
   return false;
+}
+
+/** Search for a finishing route that begins with a piece at `start` (see canStillWin). */
+function routeFrom(
+  start: string,
+  first: number,
+  minLength: number,
+  free: (k: string) => boolean,
+  outside: (k: string) => boolean,
+): boolean {
+  const onPath = new Set([start]);
+  /** Squares reachable from k without crossing the route; Infinity once it gets out. */
+  const room = (k: string): number => {
+    const seen = new Set([k]);
+    const queue = [k];
+    for (let i = 0; i < queue.length; i++) {
+      if (outside(queue[i])) return Infinity;
+      for (let d = 0; d < 4; d++) {
+        const n = neighbor(queue[i], d);
+        if (!seen.has(n) && !onPath.has(n) && free(n)) {
+          seen.add(n);
+          queue.push(n);
+        }
+      }
+    }
+    return seen.size;
+  };
+  let budget = WIN_SEARCH_BUDGET;
+  // `len` counts pipe cards up to and including the piece at k.
+  const search = (k: string, len: number): boolean => {
+    if (--budget < 0) return true;
+    const east = neighbor(k, 1);
+    if (len >= minLength && free(east) && !onPath.has(east)) return true;
+    for (let d = 0; d < 4; d++) {
+      const n = neighbor(k, d);
+      if (onPath.has(n) || !free(n)) continue;
+      // Every square of the pocket but one (for the spout) could still join the route.
+      const r = room(n);
+      if (r === Infinity) return true;
+      if (len + r - 1 < minLength) continue;
+      onPath.add(n);
+      if (search(n, len + 1)) return true;
+      onPath.delete(n);
+    }
+    return false;
+  };
+  return search(start, first);
 }
 
 export interface BoardStats {
@@ -322,18 +382,18 @@ export interface TargetOpts {
   closed?: boolean;
 }
 
-/** Placing `tile` at k leaves the pipeline open (or at least not completely blocked). */
-function keepsOpen(board: Board, k: string, tile: Tile): boolean {
-  return canExtend({ ...board, [k]: tile });
+/** Placing `tile` at k still leaves a way to finish the pipeline. */
+function keepsWinnable(board: Board, k: string, tile: Tile, minLength: number): boolean {
+  return canStillWin({ ...board, [k]: tile }, minLength);
 }
 
 /** Empty cells where this card can join the pipeline as a new piece. */
-function addTargets(board: Board, kind: CardKind, cells: Iterable<string>, out: Map<string, number[]>) {
+function addTargets(board: Board, kind: CardKind, cells: Iterable<string>, out: Map<string, number[]>, minLength: number) {
   const shape = cardShape(kind)!;
   for (const k of cells) {
     if (board[k]) continue;
     const rots = ROTATIONS[shape].filter(
-      (r) => canPlaceShape(board, k, shape, r) && keepsOpen(board, k, makeTile(board, kind, k, r)),
+      (r) => canPlaceShape(board, k, shape, r) && keepsWinnable(board, k, makeTile(board, kind, k, r), minLength),
     );
     if (rots.length) out.set(k, rots);
   }
@@ -387,17 +447,17 @@ export function findTargets(kind: PlayKind, board: Board, opts: TargetOpts): Map
             if (m & bit(d) && !board[nk]) ends.add(nk);
           }
         }
-        addTargets(board, kind as CardKind, ends, out);
+        addTargets(board, kind as CardKind, ends, out, opts.minLength);
       }
       return out;
     }
-    addTargets(board, kind as CardKind, socketCells(board), out);
+    addTargets(board, kind as CardKind, socketCells(board), out, opts.minLength);
     return out;
   }
 
   // Leaks: no more than one exposed leak on a pipeline at a time.
   if (exposed.length) return out;
-  addTargets(board, kind as CardKind, socketCells(board), out);
+  addTargets(board, kind as CardKind, socketCells(board), out, opts.minLength);
   // On top of the last card, if it is lead of exactly the same shape (never copper, never a repaired pipe).
   if (shape !== 'cap') {
     for (const [k, t] of Object.entries(board)) {

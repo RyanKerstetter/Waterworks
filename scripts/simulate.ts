@@ -2,7 +2,7 @@
 // that finished pipelines follow the rules, and to see roughly how long games last.
 // Run: npm run sim
 import { Game } from '../src/server/game';
-import { analyze, effectiveLength, isBlocking, socketCells } from '../src/shared/rules';
+import { analyze, canStillWin, effectiveLength, isBlocking, socketCells } from '../src/shared/rules';
 import { chooseMove, spoutInlet } from './bot';
 
 const rand = (n: number) => Math.floor(Math.random() * n);
@@ -47,6 +47,7 @@ for (const players of [2, 3, 4, 5, 6]) {
       if (err) throw new Error(`bot move rejected (${m.type}): ${err}`);
       for (const b of g.boards.values()) {
         if (Object.values(b).filter(isBlocking).length > 1) throw new Error('more than one exposed leak');
+        if (!analyze(b).finished && !canStillWin(b, minLength)) throw new Error('a play left a pipeline that can never be finished');
       }
       if (!g.over && !g.mustDiscard && g.isActive(pid) && g.hands.get(pid)!.length > 5) throw new Error('hand above 5 after playing');
     }
