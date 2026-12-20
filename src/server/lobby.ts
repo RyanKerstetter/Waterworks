@@ -3,7 +3,7 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import type { Server, Socket } from 'socket.io';
 import type { ChatMsg, LobbyView, Phase, PlayAction } from '../shared/types';
-import { DEFAULT_LENGTH, LENGTH_OPTIONS, MAX_PLAYERS, MIN_PLAYERS, ordinal } from '../shared/rules';
+import { DEFAULT_LENGTH, effectiveLength, LENGTH_OPTIONS, MAX_PLAYERS, MIN_PLAYERS, ordinal } from '../shared/rules';
 import { Game } from './game';
 
 const COLORS = ['#e0533d', '#3fa7d6', '#f2b134', '#6cc76a', '#b07cd8', '#ef7fb0', '#4fd1c5', '#ff9f43'];
@@ -272,7 +272,7 @@ export class LobbyManager {
       if (players.length < MIN_PLAYERS) return reply(fail(`You need at least ${MIN_PLAYERS} players to start.`));
       lobby.game = new Game(
         players.map((m) => ({ id: m.id, name: m.name, color: m.color })),
-        lobby.minLength,
+        effectiveLength(lobby.minLength, players.length),
       );
       lobby.announced = false;
       this.event(lobby, `Game started. ${lobby.game.name(lobby.game.order[0])} goes first.`);
@@ -321,7 +321,6 @@ export class LobbyManager {
     gameAction('game:play', (g, m, p) => g.play(m.id, p as unknown as PlayAction));
     gameAction('game:wrench', (g, m, p) => g.useWrench(m.id, Number(p.x), Number(p.y)));
     gameAction('game:discard', (g, m, p) => g.discardCard(m.id, String(p.cardId ?? '')));
-    gameAction('game:unscrew', (g, m, p) => g.unscrew(m.id, Number(p.x), Number(p.y)));
     gameAction('game:pass', (g, m) => g.pass(m.id));
 
     socket.on('disconnect', () => {
@@ -426,6 +425,7 @@ export class LobbyManager {
   private announce(lobby: Lobby, before: number) {
     const g = lobby.game;
     if (!g) return;
+    if (g.over && g.stalled && !lobby.announced) this.event(lobby, 'Out of pipe: nobody can add to their pipeline any more. The remaining places go by pipeline length.');
     for (let i = before; i < g.standings.length; i++) this.event(lobby, `${g.name(g.standings[i])} finished ${ordinal(i + 1)}.`);
     if (g.over && !lobby.announced) {
       lobby.announced = true;

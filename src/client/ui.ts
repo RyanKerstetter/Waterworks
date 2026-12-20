@@ -77,24 +77,33 @@ export function confirmDialog(title: string, body: string, okLabel = 'Do it'): P
   });
 }
 
-export function showRules(minLength = 8) {
-  const card = (k: Parameters<typeof cardSVG>[0]) => h('div', { class: 'rules-card', html: cardSVG(k, minLength) });
+export function showRules(minLength?: number) {
+  const card = (k: Parameters<typeof cardSVG>[0]) => h('div', { class: 'rules-card', html: cardSVG(k, minLength ?? 8) });
+  const need = minLength ? `${minLength} pipe cards` : 'the standard number of pipe cards (15 for 2 players, 12 for 3, 10 for 4, 8 for 5 or more)';
   const content = h(
     'div',
     { class: 'rules' },
     h('h2', { class: 'plate' }, 'How to play'),
-    h('p', { class: 'lead' }, 'Build a pipeline from your spigot to your spout before everyone else. Water leaves the spigot to the right.'),
-    h('div', { class: 'rules-cards' }, card('straight'), card('elbow'), card('tee'), card('cross'), card('leaky_elbow'), card('spout')),
-    h('h3', null, 'Your turn'),
-    h('p', null, 'Draw a card at the start of your turn (this happens automatically). Then do one of these:'),
+    h('p', { class: 'lead' }, 'Be the first to build a complete, leak-free pipeline from your spigot to your spout. Water leaves the spigot to the right.'),
+    h('div', { class: 'rules-cards' }, card('copper_straight_h'), card('lead_elbow_a'), card('lead_tee'), card('copper_cap'), card('leaky_straight_v'), card('spout')),
+    h('h3', null, 'The cards'),
     h(
       'ul',
       null,
-      h('li', null, h('b', null, 'Lay a pipe. '), 'It must connect to an open end of your pipeline, and every side touching another pipe must line up.'),
-      h('li', null, h('b', null, 'Play a leak. '), "Click a player to see their board, then place a leaky pipe on the end of their pipeline or on top of one of their pipes. Nothing can be built past a leak until it's fixed."),
-      h('li', null, h('b', null, 'Use a wrench, then discard. '), 'You start with 2 wrenches sitting on your spigot. Move one onto a leak in your pipeline to fix it, then discard a card to end your turn.'),
-      h('li', null, h('b', null, 'Remove a pipe. '), 'Click the bolt on one of your pipes. Anything cut off from your spigot comes off too.'),
-      h('li', null, h('b', null, 'Place your spout. '), `Your pipeline must have no leaks and a main line (shortest route from spigot to spout) of at least ${minLength}. The spout takes water from the left, so it attaches to an end pointing right.`),
+      h('li', null, h('b', null, 'Copper '), 'never leaks. ', h('b', null, 'Lead '), 'can be leaked on. ', h('b', null, 'Leaky '), 'cards are lead pipes that already leak.'),
+      h('li', null, 'Cards always stay upright. They can be turned end for end, nothing else: a straight is either across or up and down, each elbow always bends its own way, and a T is upright or upside down.'),
+      h('li', null, 'Pipes must join properly, and no card may be played so that it completely blocks a pipeline.'),
+    ),
+    h('h3', null, 'Your turn'),
+    h('p', null, 'You draw up to 6 cards at the start of your turn. Then play one card (you are back to 5):'),
+    h(
+      'ul',
+      null,
+      h('li', null, h('b', null, 'Lay a copper or lead pipe '), 'on an open end of your own pipeline.'),
+      h('li', null, h('b', null, 'Play a leak '), "on an opponent's pipeline: on an open end, or on top of their last card if it is lead of exactly the same shape (never on copper). A pipeline can only have one exposed leak at a time."),
+      h('li', null, h('b', null, 'Repair your leak '), 'by laying a copper or lead card of the same shape on top of it, or by moving one of your 2 wrenches onto it and then discarding. A repaired pipe can never be damaged again. Until the leak is fixed you cannot add to your pipeline, except to cap an end of a leaky T.'),
+      h('li', null, h('b', null, 'Cap an open end. '), "A cap closes every open end pointing into its square. Every T needs one end capped before you finish. Caps don't count toward the length, and you can't cap your last open end."),
+      h('li', null, h('b', null, 'Place your spout '), `once you have ${need} in a continuous line, no leaks, and no other open ends. The spout takes water from the left and pours down.`),
       h('li', null, h('b', null, 'Discard a card.')),
     ),
     h('h3', null, 'Controls'),
@@ -102,7 +111,7 @@ export function showRules(minLength = 8) {
       'ul',
       null,
       h('li', null, 'Click a card to select it, then click a highlighted spot to play it. You can also drag it. On a phone, tap a spot to preview, then tap it again to place.'),
-      h('li', null, 'Rotate with the Rotate button, ', h('kbd', null, 'R'), ' or right-click. ', h('kbd', null, 'Esc'), ' or tapping empty board cancels.'),
+      h('li', null, 'Turn a card end for end with the Rotate button, ', h('kbd', null, 'R'), ' or right-click. ', h('kbd', null, 'Esc'), ' or tapping empty board cancels.'),
       h('li', null, 'Drag the board to pan; pinch or scroll to zoom. Each board remembers where you left it, and Spigot takes you back to the start.'),
       h('li', null, 'Finished players keep watching. The game ends when one player is left.'),
     ),

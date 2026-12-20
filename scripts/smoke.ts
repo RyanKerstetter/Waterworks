@@ -3,8 +3,9 @@
 import type { AddressInfo } from 'node:net';
 import { io as connect, type Socket } from 'socket.io-client';
 import { createGameServer } from '../src/server/app';
-import { analyze, findTargets, isBlocking, isLeakCard, isPipeCard, parseKey, SPOUT_ID, unscrewSet } from '../src/shared/rules';
-import type { Board, ChatMsg, LobbyView, PipeKind } from '../src/shared/types';
+import { cardShape, hasOpenEnd, isBlocking, isLeakCard, isPipeCard, parseKey } from '../src/shared/rules';
+import { chooseMove } from './bot';
+import type { ChatMsg, LobbyView } from '../src/shared/types';
 
 const { http, io } = createGameServer();
 await new Promise<void>((r) => http.listen(0, '127.0.0.1', r));
@@ -97,7 +98,7 @@ check(started.ok, 'host starts the game');
 await tick();
 const g0 = ana.view!.game!;
 check(ana.view!.phase === 'playing' && g0.order.length === 3, 'phase is playing with 3 seats');
-check([ana, bo, cy].every((c) => c.view!.game!.hand.length === (c.view!.you === g0.current ? 5 : 4)), 'everyone holds 4 cards; the first player drew a 5th');
+check([ana, bo, cy].every((c) => c.view!.game!.hand.length === (c.view!.you === g0.current ? 6 : 5)), 'everyone is dealt 5 cards; the first player drew up to 6');
 check(g0.players.every((p) => p.wrenches === 2), 'everyone starts with 2 wrench pieces');
 check(bo.view!.game!.hand.every((c) => !ana.view!.game!.hand.some((a) => a.id === c.id)), 'hands are private');
 
@@ -121,19 +122,21 @@ check(!wt.ok, `moving out of turn is refused ("${wt.error}")`);
 let moves = 0;
 let leaks = 0;
 let covers = 0;
+let repairs = 0;
 let wrenches = 0;
 let illegalRejected = false;
 let reconnectTested = false;
-let drawChecked = false;
-let lastCurrent = '';
-while (!ana.view!.game!.over && moves < 800) {
+let copperChecked = false;
+let handsOk = true;
+while (!ana.view!.game!.over && moves < 1500) {
   const g = ana.view!.game!;
   const me = byId(g.current!);
   const v = me.view!.game!;
   const id = me.view!.you;
-  const board = v.boards[id];
-  const own = { own: true, minLength: v.minLength };
   let res: { ok: boolean; error?: string } | null = null;
+
+  // Turn start: everyone draws up to 6 (unless the deck is completely empty).
+  if (!v.mustDiscard && v.hand.length !== 6 && v.deckCount + v.discardCount > 0) handsOk = false;
 
   if (!illegalRejected) {
     const pipe = v.hand.find((c) => isPipeCard(c.kind));
@@ -143,74 +146,52 @@ while (!ana.view!.game!.over && moves < 800) {
       check(!r.ok, `an illegal placement is refused ("${r.error}")`);
     }
   }
-  if (!drawChecked && lastCurrent && lastCurrent !== id && v.deckCount > 0) {
-    // Turn start draw: the player now holds one more card than everyone else's resting hand.
-    drawChecked = v.hand.length >= 2;
+  if (!copperChecked) {
+    // A leak may never go on top of copper, even the same shape on an open end.
+    outer: for (const c of v.hand.filter((h) => isLeakCard(h.kind))) {
+      for (const p of v.players) {
+        if (p.id === id || p.place != null || p.left) continue;
+        const b = v.boards[p.id];
+        for (const [k, t] of Object.entries(b)) {
+          if (t.material === 'copper' && t.shape === cardShape(c.kind) && hasOpenEnd(b, k) && !Object.values(b).some(isBlocking)) {
+            const { x, y } = parseKey(k);
+            const r = await call(me, 'game:play', { cardId: c.id, target: p.id, x, y, rot: t.rot });
+            check(!r.ok, `a leak on top of copper is refused ("${r.error}")`);
+            copperChecked = true;
+            break outer;
+          }
+        }
+      }
+    }
   }
-  lastCurrent = id;
 
-  const spout = [...findTargets('spout', board, own)][0];
-  const leakTargets = [...findTargets('wrench', board, own)];
-  const myWrenches = v.players.find((p) => p.id === id)!.wrenches;
-  const leakCard = v.hand.find((c) => isLeakCard(c.kind));
-  const rival = leakCard
-    ? v.players.find((p) => p.id !== id && !p.place && !p.left && findTargets(leakCard.kind, v.boards[p.id], { own: false, minLength: v.minLength }).size)
-    : undefined;
-
-  if (spout) {
-    if (spout[1][0] !== 3) check(false, 'spout takes water from the left');
-    const { x, y } = parseKey(spout[0]);
-    res = await call(me, 'game:play', { cardId: SPOUT_ID, target: id, x, y, rot: spout[1][0] });
-  } else if (myWrenches > 0 && leakTargets.length) {
-    const { x, y } = parseKey(leakTargets[0][0]);
-    res = await call(me, 'game:wrench', { x, y });
+  const m = chooseMove(v, id);
+  if (m.type === 'play') {
+    res = await call(me, 'game:play', m);
+    if (res.ok && m.target !== id) {
+      leaks++;
+      if (m.cover) covers++;
+    } else if (res.ok && m.cover) repairs++;
+  } else if (m.type === 'wrench') {
+    res = await call(me, 'game:wrench', { x: m.x, y: m.y });
     if (res.ok) {
       wrenches++;
       await tick(15);
       const after = me.view!.game!;
       if (wrenches === 1) {
-        check(after.mustDiscard && after.current === id, 'after using a wrench you still have to discard');
-        const tile = after.boards[id][leakTargets[0][0]];
+        const tile = after.boards[id][`${m.x},${m.y}`];
         check(tile.repaired && tile.wrench, 'the wrench piece sits on the fixed pipe');
-        check(after.players.find((p) => p.id === id)!.wrenches === myWrenches - 1, 'a wrench piece is used up');
-        const blocked = await call(me, 'game:play', { cardId: after.hand[0]?.id ?? 'x', target: id, x: 0, y: 1, rot: 0 });
-        check(!blocked.ok, 'you cannot play a card instead of discarding after a wrench');
+        check(after.players.find((p) => p.id === id)!.wrenches === v.players.find((p) => p.id === id)!.wrenches - 1, 'a wrench piece is used up');
+        if (after.mustDiscard) {
+          check(after.current === id, 'after using a wrench you still have to discard');
+          const blocked = await call(me, 'game:play', { cardId: after.hand[0].id, target: id, x: 0, y: 1, rot: 0 });
+          check(!blocked.ok, 'you cannot play a card instead of discarding after a wrench');
+        }
       }
       if (after.mustDiscard) res = await call(me, 'game:discard', { cardId: after.hand[0].id });
     }
-  } else if (leakCard && rival && Math.random() < 0.45) {
-    const opts = [...findTargets(leakCard.kind, v.boards[rival.id], { own: false, minLength: v.minLength })];
-    const onTop = opts.find(([k]) => v.boards[rival.id][k]);
-    const [k, rots] = onTop && Math.random() < 0.5 ? onTop : opts[0];
-    const { x, y } = parseKey(k);
-    const covering = !!v.boards[rival.id][k];
-    res = await call(me, 'game:play', { cardId: leakCard.id, target: rival.id, x, y, rot: rots[0] });
-    if (res.ok) {
-      leaks++;
-      if (covering) covers++;
-    }
-  } else {
-    let best: { cardId: string; k: string; rot: number; score: number } | null = null;
-    for (const c of v.hand) {
-      if (!isPipeCard(c.kind)) continue;
-      for (const [k, rots] of findTargets(c.kind, board, own)) {
-        for (const rot of rots) {
-          const trial: Board = { ...board, [k]: { shape: c.kind as PipeKind, rot } };
-          const score = analyze(trial).reach + Math.random();
-          if (!best || score > best.score) best = { cardId: c.id, k, rot, score };
-        }
-      }
-    }
-    const removable = Object.keys(board).filter((k) => isBlocking(board[k]) && unscrewSet(board, k).length > 0);
-    if (best) {
-      const { x, y } = parseKey(best.k);
-      res = await call(me, 'game:play', { cardId: best.cardId, target: id, x, y, rot: best.rot });
-    } else if (removable.length) {
-      const { x, y } = parseKey(removable[0]);
-      res = await call(me, 'game:unscrew', { x, y });
-    } else if (v.hand.length) res = await call(me, 'game:discard', { cardId: v.hand[0].id });
-    else res = await call(me, 'game:pass');
-  }
+  } else if (m.type === 'discard') res = await call(me, 'game:discard', { cardId: m.cardId });
+  else res = await call(me, 'game:pass');
   if (!res?.ok) {
     console.log(`  move refused: ${res?.error}`);
     failures++;
@@ -234,9 +215,10 @@ while (!ana.view!.game!.over && moves < 800) {
     check(rj.ok && victim.view?.you === seat && ana.view!.game!.players.find((p) => p.id === seat)?.connected, 'reconnecting with the token reclaims the same seat');
   }
 }
-check(drawChecked, 'players draw at the start of their turn');
+check(handsOk, 'every turn starts with 6 cards in hand');
+check(copperChecked, 'checked a leak on copper (found a chance to try it)');
 const gEnd = ana.view!.game!;
-check(gEnd.over, `game finished after ${moves} moves (${leaks} leaks, ${covers} on top of a pipe, ${wrenches} wrenches used)`);
+check(gEnd.over, `game finished after ${moves} moves (${leaks} leaks, ${covers} on top of lead, ${repairs} card repairs, ${wrenches} wrenches)`);
 check(gEnd.standings.length === 3 && new Set(gEnd.standings).size === 3, `standings: ${gEnd.standings.map((id) => byId(id).name).join(', ')}`);
 check(ana.view!.phase === 'over', 'phase is over');
 check(ana.chat.some((m) => m.kind === 'event' && /Game over/.test(m.text)), 'game-over announced in chat');

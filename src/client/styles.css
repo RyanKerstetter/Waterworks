@@ -1021,12 +1021,15 @@ kbd {
   overflow: hidden;
   cursor: grab;
   touch-action: none;
-  background-image:
-    linear-gradient(rgba(170, 215, 250, 0.16) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(170, 215, 250, 0.16) 1px, transparent 1px),
-    linear-gradient(rgba(170, 215, 250, 0.06) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(170, 215, 250, 0.06) 1px, transparent 1px),
-    radial-gradient(ellipse at 50% 45%, #215785, #10314f 75%);
+  background: radial-gradient(ellipse at 50% 45%, #215785, #10314f 75%);
+}
+/* Grid lines, drawn by the game screen */
+.viewport > .grid {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
 }
 .viewport.panning {
   cursor: grabbing;
@@ -1036,12 +1039,6 @@ kbd {
   left: 0;
   top: 0;
   transform-origin: 0 0;
-}
-.viewport.glide {
-  transition: background-position 0.3s ease;
-}
-.viewport.glide .world {
-  transition: transform 0.3s ease;
 }
 .layer {
   position: absolute;
@@ -1056,7 +1053,7 @@ kbd {
 .socket {
   position: absolute;
   width: 100px;
-  height: 100px;
+  height: 140px;
 }
 .tile .tile-svg,
 .target .tile-svg {
@@ -1074,7 +1071,6 @@ kbd {
   box-shadow:
     0 0 0 3px rgba(255, 106, 85, 0.9),
     0 0 18px rgba(255, 106, 85, 0.6);
-  animation: pulse-leak 1.1s ease-in-out infinite;
   pointer-events: none;
 }
 .tile.last::after {

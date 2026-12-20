@@ -1,7 +1,7 @@
 // Pre-game lobby: players, settings, chat. The lobby code sits in the header.
 
 import type { LobbyView } from '../../shared/types';
-import { LENGTH_OPTIONS, MAX_PLAYERS, MIN_PLAYERS } from '../../shared/rules';
+import { effectiveLength, LENGTH_OPTIONS, lengthLabel, MAX_PLAYERS, MIN_PLAYERS } from '../../shared/rules';
 import { ICON, tileSVG } from '../art';
 import type { ChatPanel } from '../chat';
 import { clear, copyText, h } from '../dom';
@@ -61,7 +61,7 @@ export class LobbyScreen {
         h('h1', { class: 'brand-title' }, 'SPILLWAY'),
         this.chip.el,
         h('div', { class: 'spacer' }),
-        h('button', { class: 'btn steel small', onclick: () => showRules(this.v?.minLength) }, 'How to play'),
+        h('button', { class: 'btn steel small', onclick: () => showRules(this.v ? effectiveLength(this.v.minLength, Math.max(2, this.v.members.filter((m) => !m.spectator).length)) : undefined) }, 'How to play'),
         h(
           'button',
           {
@@ -122,7 +122,7 @@ export class LobbyScreen {
       h(
         'div',
         { class: `crew-slot${m.connected ? '' : ' offline'}${m.id === v.you ? ' me' : ''}${m.spectator ? ' watcher' : ''}` },
-        h('div', { class: 'slot-valve', html: tileSVG({ shape: 'valve', rot: 0 }, { color: m.color }) }),
+        h('div', { class: 'slot-valve', html: tileSVG({ shape: 'valve', rot: 0 }, { color: m.color, square: true }) }),
         h(
           'div',
           { class: 'slot-name' },
@@ -185,7 +185,7 @@ export class LobbyScreen {
         'div',
         { class: 'field' },
         h('span', { class: 'label' }, 'Pipeline length'),
-        segmented(LENGTH_OPTIONS, v.minLength, (n) => set({ minLength: n }), () => !amHost),
+        segmented(LENGTH_OPTIONS, v.minLength, (n) => set({ minLength: n }), () => !amHost, lengthLabel),
       ),
     );
 

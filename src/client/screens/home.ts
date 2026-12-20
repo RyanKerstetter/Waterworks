@@ -1,6 +1,6 @@
 // Title screen: name, create a lobby, or join one by code / shared link.
 
-import { DEFAULT_LENGTH, LENGTH_OPTIONS, MAX_PLAYERS, MIN_PLAYERS } from '../../shared/rules';
+import { DEFAULT_LENGTH, LENGTH_OPTIONS, lengthLabel, MAX_PLAYERS, MIN_PLAYERS } from '../../shared/rules';
 import { h } from '../dom';
 import type { Result } from '../net';
 import { showRules, toast } from '../ui';
@@ -13,7 +13,13 @@ export interface HomeActions {
 
 export const savedName = () => localStorage.getItem('spillway.name') ?? '';
 
-export function segmented(values: number[], initial: number, onPick: (v: number) => void, disabled = (_v: number) => false) {
+export function segmented(
+  values: number[],
+  initial: number,
+  onPick: (v: number) => void,
+  disabled = (_v: number) => false,
+  label = (v: number) => String(v),
+) {
   const wrap = h('div', { class: 'seg', role: 'radiogroup' });
   const buttons = values.map((v) =>
     h(
@@ -29,7 +35,7 @@ export function segmented(values: number[], initial: number, onPick: (v: number)
           onPick(v);
         },
       },
-      String(v),
+      label(v),
     ),
   );
   wrap.append(...buttons);
@@ -133,7 +139,7 @@ export class HomeScreen {
               (v) => (maxPlayers = v),
             ),
           ),
-          h('div', { class: 'field' }, h('span', { class: 'label' }, 'Pipeline length'), segmented(LENGTH_OPTIONS, minLength, (v) => (minLength = v))),
+          h('div', { class: 'field' }, h('span', { class: 'label' }, 'Pipeline length'), segmented(LENGTH_OPTIONS, minLength, (v) => (minLength = v), undefined, lengthLabel)),
           h('button', { class: 'btn wide', onclick: create }, 'Create lobby'),
         ),
         h(
@@ -153,7 +159,7 @@ export class HomeScreen {
       logo,
       inviteCode ? null : h('div', { class: 'name-wrap' }, nameRow),
       body,
-      h('div', { class: 'home-foot' }, h('button', { class: 'btn steel small', onclick: () => showRules(minLength) }, 'How to play')),
+      h('div', { class: 'home-foot' }, h('button', { class: 'btn steel small', onclick: () => showRules() }, 'How to play')),
     );
     setTimeout(() => (!nameInput.value ? nameInput.focus() : null), 50);
   }

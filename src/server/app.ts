@@ -32,11 +32,22 @@ export function createGameServer(): { http: HttpServer; io: Server; lobbies: Lob
   });
 
   if (fs.existsSync(path.join(clientDir, 'index.html'))) {
-    app.use(express.static(clientDir, { index: 'index.html', maxAge: '1h' }));
+    // The page is always rechecked, so a rebuild shows up on the next load. The scripts and
+    // styles it points to have a content hash in their names, so they can be cached for good.
+    app.use(
+      express.static(clientDir, {
+        index: 'index.html',
+        setHeaders(res, file) {
+          const hashed = file.includes(`${path.sep}assets${path.sep}`);
+          res.setHeader('Cache-Control', hashed ? 'public, max-age=31536000, immutable' : 'no-cache');
+        },
+      }),
+    );
     // Any other path (e.g. a shared invite link) gets the app.
     app.use((req, res, next) => {
       if (req.method !== 'GET' || req.path.startsWith('/socket.io')) return next();
-      res.sendFile(path.join(clientDir, 'index.html'));
+      res.setHeader('Cache-Control', 'no-cache');
+      res.sendFile(path.join(clientDir, 'index.html'), { cacheControl: false });
     });
   } else {
     app.get('/', (_req, res) => {

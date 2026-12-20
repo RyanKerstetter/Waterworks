@@ -21,7 +21,7 @@ For development with hot reload: `npm run dev`, then open http://localhost:5173.
 
 ## Playing with friends
 
-1. Enter a name, choose the number of players (2–6) and the pipeline length, then **Create lobby**.
+1. Enter a name, choose the number of players (2–6) and the pipeline length (**Standard** follows the official table), then **Create lobby**.
 2. Send friends the address bar link (`http://<host>:3000/?lobby=K7QPM`) or the 5-letter code
    shown next to the title. `localhost` only works on your own computer; to play over the
    internet, forward port 3000 or use a tunnel such as `cloudflared tunnel --url http://localhost:3000`.
@@ -35,32 +35,84 @@ disconnected player's turn comes up, it is skipped after 20 seconds.
 
 ## Rules
 
-At the start of your turn you draw a card. Then do **one** of these:
+Spillway follows the classic leaky-pipe card game rules, with a few app-specific additions marked *(house rule)*.
 
-| Action | How |
+**Goal.** Be the first to build a complete, leak-free pipeline from your spigot to your spout.
+The pipeline needs a minimum number of pipe cards between spigot and spout (caps don't count):
+15 for 2 players, 12 for 3, 10 for 4, 8 for 5 or 6. The host can pick a different length in the lobby.
+
+**The deck (110 cards by default).** Six shapes (straight across, straight up and down, two elbows that bend
+opposite ways, T, and cap), each in three kinds:
+
+- **Copper** never leaks.
+- **Lead** works like copper but can be leaked on.
+- **Leaky** cards are lead pipes that already leak; you play them on opponents.
+
+The number of each card is set in [data/deck.json](data/deck.json) (see [Changing the deck](#changing-the-deck)).
+
+Cards always stay upright. They can be turned end for end and nothing else, so a straight is always
+across or always up and down, each elbow keeps its own bend, and a T is upright or upside down.
+Pipes must join properly, and no card may be played so that it completely blocks a pipeline.
+
+**Your turn.** Everyone is dealt 5 cards. At the start of your turn you draw up to 6, then play one card:
+
+| Play | How |
 | --- | --- |
-| **Lay a pipe** (Straight, Elbow, T, Cross) | Select it, then tap a highlighted spot on your board. It must connect to an open end and line up with every pipe it touches. |
-| **Play a leak** (Leaky Straight / Elbow / T) | Select it, then tap a highlighted spot on another player's board: either on an open end or on top of one of their pipes. Nothing can connect past a leak until it's fixed. |
-| **Use a wrench** | Everyone starts with two wrench pieces sitting on their spigot. Select one and tap a leak in your pipeline. You still discard a card to end your turn. |
-| **Remove a pipe** | Tap the bolt on one of your pipes. Anything cut off from the spigot comes off too. |
-| **Place the spout** | Your pipeline must be leak-free and the main line must be at least the chosen length. The spout takes water from the left, so the end it attaches to must point right. |
-| **Discard** | Select a card, then tap the Discard pile. |
+| **Lay a pipe** | A copper or lead card on an open end of your own pipeline. |
+| **Play a leak** | On an opponent's pipeline: on an open end, or on top of their last card if it is **lead** of exactly the same shape. Never on copper. A pipeline can only have one exposed leak at a time. |
+| **Repair a leak** | Lay a copper or lead card of the same shape on top of it, or use a wrench. Everyone starts with 2 wrench pieces on their spigot; using one also needs a discard *(house rule)*. A repaired pipe can never be damaged again. Until your leak is fixed you can't add to your pipeline, except to cap an end of a leaky T. |
+| **Cap an open end** | A cap closes every open end pointing into its square. Every T needs one end capped. You can't cap your last open end. |
+| **Place the spout** | When you have enough pipe cards in a continuous line, no leaks and no other open ends. The spigot sends water to the right; the spout takes it from the left and pours down. |
+| **Discard** | Select a card, then the Discard pile. |
 
-The spigot always pushes water to the right. Rotate a selected piece with **Rotate** (on a phone),
-**R**, right-click, or the mouse wheel over a spot. Press Esc or tap empty board to deselect.
-Drag the board to pan and pinch or scroll to zoom. Each board remembers where you left it, and
-**Spigot** brings you back to the start of the pipeline.
+Covered cards stay underneath on the table and never return to the deck.
 
-When someone places their spout they take the next place on the **Scoreboard** and keep
-watching. The game ends when only one player is still building.
+**Finishing.** When someone places their spout they take the next place on the **Scoreboard** and
+keep watching; everyone else keeps playing for the remaining places *(house rule)*. The game ends
+when one player is left, or when nobody can add to their pipeline any more because the pipe cards
+have run out. The remaining places then go by pipeline length *(house rule)*.
+
+**Controls.** Select a card (or a wrench), then click or tap a highlighted spot. On a phone, tap a spot
+to preview it and tap again to place. **Rotate**, **R** or right-click turns a card end for end.
+Drag to pan, pinch or scroll to zoom; **Spigot** takes you back to the start of your pipeline.
+
+## Changing the deck
+
+[data/deck.json](data/deck.json) sets how many of each card go into the deck, by material and shape:
+
+```json
+{
+  "copper": { "straight_h": 8, "straight_v": 8, "elbow_a": 9, "elbow_b": 9, "tee": 3, "cap": 3 },
+  "lead":   { "straight_h": 8, "straight_v": 8, "elbow_a": 9, "elbow_b": 9, "tee": 3, "cap": 3 },
+  "leaky":  { "straight_h": 6, "straight_v": 6, "elbow_a": 6, "elbow_b": 6, "tee": 3, "cap": 3 }
+}
+```
+
+| Shape | Card |
+| --- | --- |
+| `straight_h` | Straight, across |
+| `straight_v` | Straight, up and down |
+| `elbow_a` | Elbow └ (turns end for end to ┐) |
+| `elbow_b` | Elbow ┘ (turns end for end to ┌) |
+| `tee` | T ┬ (turns end for end to ┴) |
+| `cap` | Cap |
+
+- Counts are whole numbers from 0 to 500. A card left out counts as 0.
+- The deck needs at least one copper or lead card.
+- The file is read again at the start of every game, so changes apply to the next game without a restart.
+- If the file has a mistake (a typo in a name, a negative number, broken JSON), the server refuses to start
+  and says what is wrong. If the mistake is made while the server is running, it says so in its console and
+  keeps using the last good deck.
+- Spouts are not in the deck. Each player has their own.
 
 ## Project layout
 
 ```
-src/shared/   rules.ts (board geometry, placement, deck), types.ts
-src/server/   game.ts (authoritative engine), lobby.ts (lobbies, chat, socket protocol), app.ts, index.ts
+data/         deck.json (how many of each card are in the deck)
+src/shared/   rules.ts (board geometry, placement, card list), types.ts
+src/server/   game.ts (authoritative engine), deck.ts (reads data/deck.json), lobby.ts (lobbies, chat, socket protocol), app.ts, index.ts
 src/client/   main.ts, screens/ (home, lobby, game), art.ts (all SVG art), chat.ts, ui.ts, styles.css
-scripts/      simulate.ts (bot games against the engine), smoke.ts (end-to-end socket test)
+scripts/      bot.ts (simple bot), simulate.ts (bot games against the engine), smoke.ts (end-to-end socket test)
 ```
 
 `npm run typecheck`, `npm run sim` and `npm run smoke` check the code.

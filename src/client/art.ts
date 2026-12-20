@@ -1,21 +1,7 @@
-// Original vector art for Spillway: copper pipes with brass flanges on blueprint paper.
-// Every piece is drawn in a 100x100 frame at rotation 0, then rotated as a group.
+// Original vector art for Spillway: flat, classic-looking pipe cards.
 
-import type { Board, CardKind, Shape, Tile } from '../shared/types';
-import {
-  bit,
-  boardBounds,
-  CARD_INFO,
-  cardShape,
-  type CardRole,
-  DX,
-  DY,
-  isBlocking,
-  isLeakCard,
-  parseKey,
-  shapeMask,
-  tileMask,
-} from '../shared/rules';
+import type { Board, CardKind, Material, Tile } from '../shared/types';
+import { bit, boardBounds, cardMaterial, cardShape, DX, DY, isBlocking, parseKey, shapeMask, tileMask } from '../shared/rules';
 
 export const DEFS_SVG = `
 <svg xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden">
@@ -32,14 +18,16 @@ export const DEFS_SVG = `
   <linearGradient id="g-water" x1="0" y1="0" x2="0" y2="1">
     <stop offset="0" stop-color="#bff0ff"/><stop offset="1" stop-color="#2a9fc1"/>
   </linearGradient>
-  <pattern id="p-bp" width="10" height="10" patternUnits="userSpaceOnUse">
-    <rect width="10" height="10" fill="#1b4b74"/>
-    <path d="M10 0H0V10" fill="none" stroke="#8cc4ee" stroke-opacity=".22" stroke-width=".6"/>
+  <pattern id="p-bp" width="10" height="14" patternUnits="userSpaceOnUse">
+    <rect width="10" height="14" fill="#1b4b74"/>
+    <path d="M10 0H0V14" fill="none" stroke="#8cc4ee" stroke-opacity=".22" stroke-width=".6"/>
   </pattern>
   <pattern id="p-hazard" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
     <rect width="10" height="10" fill="#f2c230"/><rect width="5" height="10" fill="#222"/>
   </pattern>
-  <clipPath id="clip-art"><rect width="100" height="100" rx="5"/></clipPath>
+  <clipPath id="clip-art"><rect x="1" y="1" width="98" height="98" rx="5"/></clipPath>
+  <clipPath id="clip-tile"><rect x="1" y="1" width="98" height="138" rx="6"/></clipPath>
+  <clipPath id="clip-card"><rect x="1" y="1" width="98" height="138" rx="7"/></clipPath>
 </defs>
 </svg>`;
 
@@ -47,168 +35,205 @@ export function installDefs() {
   document.body.insertAdjacentHTML('afterbegin', DEFS_SVG);
 }
 
+// ---------------------------------------------------------------- pieces
+// Flat, classic card look: white cards, pipes drawn to the card edges so neighbours join up.
+// Copper is orange, lead is dull grey, leaky lead is cracked and dripping. Nothing animates.
+
 interface Palette {
-  shadow: string;
-  outline: string;
   body: string;
   light: string;
-  hi: string;
+  dark: string;
 }
 
-const COPPER: Palette = { shadow: 'rgba(0,0,0,.3)', outline: '#4a230e', body: '#b4622b', light: '#df8a4d', hi: '#ffd3a3' };
-const RUST: Palette = { shadow: 'rgba(0,0,0,.3)', outline: '#36190b', body: '#7a4426', light: '#9b6340', hi: '#c99a72' };
-
-function pathsFor(shape: Shape): string[] {
-  switch (shape) {
-    case 'straight':
-      return ['M50 0V100'];
-    case 'elbow':
-      return ['M50 0A50 50 0 0 0 100 50'];
-    case 'tee':
-      return ['M50 0V100', 'M50 50H100'];
-    case 'cross':
-      return ['M50 0V100', 'M0 50H100'];
-    case 'valve':
-      return ['M14 50H100'];
-    case 'spout':
-      return ['M50 0V42'];
-  }
-}
-
-const openDirs = (shape: Shape) => [0, 1, 2, 3].filter((d) => shapeMask(shape, 0) & bit(d));
-
-/** Layered strokes give a rounded-tube look that also works on curves. */
-function pipeBody(paths: string[], pal: Palette, flow: boolean): string {
-  const layer = (stroke: string, w: number, extra = '') =>
-    paths.map((d) => `<path d="${d}" fill="none" stroke="${stroke}" stroke-width="${w}" ${extra}/>`).join('');
-  return (
-    `<g transform="translate(1.5 2.5)">${layer(pal.shadow, 34)}</g>` +
-    layer(pal.outline, 32) +
-    layer(pal.body, 27) +
-    layer(pal.light, 13) +
-    layer(pal.hi, 4, 'opacity=".75"') +
-    (flow ? layer('#62d4ff', 8, 'class="flow" stroke-dasharray="9 9" stroke-linecap="round" opacity=".95"') : '')
-  );
-}
-
-function collars(shape: Shape): string {
-  return openDirs(shape)
-    .map(
-      (d) =>
-        `<g transform="rotate(${d * 90} 50 50)">` +
-        `<rect x="29" y="-1" width="42" height="10" rx="2" fill="url(#g-brass)" stroke="#3b2a10" stroke-width="1.6"/>` +
-        `<circle cx="34.5" cy="4" r="1.7" fill="#3b2a10"/><circle cx="65.5" cy="4" r="1.7" fill="#3b2a10"/></g>`,
-    )
-    .join('');
-}
-
-function hub(): string {
-  const bolts = [45, 135, 225, 315]
-    .map((a) => {
-      const r = (a * Math.PI) / 180;
-      return `<circle cx="${(50 + Math.cos(r) * 12.5).toFixed(1)}" cy="${(50 + Math.sin(r) * 12.5).toFixed(1)}" r="2" fill="#3b2a10"/>`;
-    })
-    .join('');
-  return `<circle cx="50" cy="50" r="19.5" fill="url(#g-brass-r)" stroke="#3b2a10" stroke-width="2"/>${bolts}`;
-}
-
-/** Where a leak or clamp sits on each shape, and the angle across the pipe there. */
-const DAMAGE: Partial<Record<Shape, { x: number; y: number; a: number }>> = {
-  straight: { x: 50, y: 52, a: 0 },
-  elbow: { x: 64.6, y: 35.4, a: 135 },
-  tee: { x: 50, y: 22, a: 0 },
-  cross: { x: 50, y: 22, a: 0 },
+const PAL: Record<Material, Palette> = {
+  copper: { body: '#c8702f', light: '#f4ab73', dark: '#7f3f14' },
+  lead: { body: '#8e959b', light: '#d3d8dc', dark: '#575e64' },
+  leaky: { body: '#8e959b', light: '#d3d8dc', dark: '#575e64' },
 };
-
-function leak(shape: Shape): string {
-  const p = DAMAGE[shape] ?? DAMAGE.straight!;
-  const drops: [number, number, number, number, number][] = [
-    [-13, 0, -24, -10, 0],
-    [13, 0, 25, -8, -0.35],
-    [-12, 3, -22, 13, -0.7],
-    [12, 3, 26, 11, -0.2],
-    [-9, -3, -16, -22, -0.5],
-    [9, -3, 18, -20, -0.85],
-  ];
-  const spray = drops
-    .map(
-      ([cx, cy, dx, dy, delay]) =>
-        `<circle cx="${cx}" cy="${cy}" r="2.9" fill="#9be6ff" class="spray" style="--dx:${dx}px;--dy:${dy}px;animation-delay:${delay}s"/>`,
-    )
-    .join('');
-  return (
-    `<g transform="translate(${p.x} ${p.y}) rotate(${p.a})">` +
-    `<ellipse rx="26" ry="11" fill="#62d4ff" opacity=".2"/>` +
-    `<path d="M-14 -4L-7 2L-2 -5L4 2L9 -3L14 1" fill="none" stroke="#1a0802" stroke-width="3.4" stroke-linejoin="round" stroke-linecap="round"/>` +
-    `<path d="M-14 -4L-7 2L-2 -5L4 2L9 -3L14 1" fill="none" stroke="#62d4ff" stroke-width="1" stroke-linejoin="round" opacity=".8"/>` +
-    spray +
-    `</g>`
-  );
-}
-
-function clamp(shape: Shape): string {
-  const p = DAMAGE[shape] ?? DAMAGE.straight!;
-  return (
-    `<g transform="translate(${p.x} ${p.y}) rotate(${p.a})">` +
-    `<rect x="-21" y="-7" width="42" height="14" rx="3" fill="url(#g-steel)" stroke="#263238" stroke-width="2"/>` +
-    `<line x1="-21" y1="0" x2="21" y2="0" stroke="#263238" stroke-width=".8" opacity=".5"/>` +
-    `<circle cx="-15.5" cy="0" r="2.4" fill="#263238"/><circle cx="15.5" cy="0" r="2.4" fill="#263238"/>` +
-    `</g>`
-  );
-}
-
-/** Spigot: a pipe piece capped on the left, sending water out to the right. */
-function valveInner(color: string, flow: boolean): string {
-  return (
-    pipeBody(['M22 50H100'], COPPER, flow) +
-    collars('valve') +
-    `<rect x="12" y="31" width="14" height="38" rx="4" fill="url(#g-brass)" stroke="#3b2a10" stroke-width="2"/>` +
-    `<rect x="44" y="40" width="10" height="20" rx="2" fill="url(#g-brass)" stroke="#3b2a10" stroke-width="1.6"/>` +
-    `<rect x="46" y="18" width="6" height="24" fill="#3b2a10"/>` +
-    `<rect x="30" y="12" width="38" height="11" rx="5.5" fill="${color}" stroke="#1a1410" stroke-width="2"/>`
-  );
-}
-
-/** Spout: water comes in from the left and pours out of the nozzle on the right. */
-function spoutInner(flow: boolean): string {
-  const pour = flow
-    ? `<g class="pour">` +
-      `<path d="M78 56Q82 98 90 56Z" fill="url(#g-water)" opacity=".85"/>` +
-      `<circle cx="83" cy="76" r="2.6" fill="#bff0ff" class="pd"/>` +
-      `<circle cx="86" cy="68" r="2" fill="#bff0ff" class="pd" style="animation-delay:-.4s"/>` +
-      `</g>`
-    : '';
-  return (
-    pipeBody(['M0 50H62'], COPPER, flow) +
-    `<g transform="rotate(270 50 50)">${collars('spout')}</g>` +
-    `<path d="M58 36H70Q90 36 92 56H76Q75 64 66 64H58Z" fill="url(#g-brass)" stroke="#3b2a10" stroke-width="2" stroke-linejoin="round"/>` +
-    `<ellipse cx="84" cy="56" rx="8" ry="2.6" fill="#132029"/>` +
-    pour
-  );
-}
+const INK = '#1e1e1e';
+const PIPE = 24;
 
 export interface TileOpts {
-  leaky?: boolean;
-  repaired?: boolean;
   color?: string;
+  /** Water is running through (finished pipeline). */
   flow?: boolean;
+  /** A square icon (player lists) instead of a card-shaped board tile. */
+  square?: boolean;
 }
 
-/** Contents of one piece at rotation 0. */
-export function tileInner(shape: Shape, opts: TileOpts = {}): string {
-  if (shape === 'valve') return valveInner(opts.color ?? '#d04030', !!opts.flow);
-  if (shape === 'spout') return spoutInner(!!opts.flow);
-  let s = pipeBody(pathsFor(shape), opts.leaky ? RUST : COPPER, !!opts.flow);
-  if (shape === 'tee' || shape === 'cross') s += hub();
-  s += collars(shape);
-  if (opts.leaky) s += opts.repaired ? clamp(shape) : leak(shape);
+interface Frame {
+  w: number;
+  h: number;
+}
+
+const armEnd = (f: Frame, d: number): [number, number] =>
+  [
+    [f.w / 2, 0],
+    [f.w, f.h / 2],
+    [f.w / 2, f.h],
+    [0, f.h / 2],
+  ][d] as [number, number];
+
+/** Path(s) for the pipe through the openings in `mask`. */
+function pipePaths(mask: number, f: Frame): string[] {
+  const sides = [0, 1, 2, 3].filter((d) => mask & bit(d));
+  const cx = f.w / 2;
+  const cy = f.h / 2;
+  if (sides.length === 2 && (sides[1] - sides[0]) % 2 === 1) {
+    // Elbow: a rounded bend between two neighbouring sides.
+    const [a, b] = sides.map((d) => armEnd(f, d));
+    return [`M${a[0]} ${a[1]}L${cx + (a[0] - cx) * 0.3} ${cy + (a[1] - cy) * 0.3}Q${cx} ${cy} ${cx + (b[0] - cx) * 0.3} ${cy + (b[1] - cy) * 0.3}L${b[0]} ${b[1]}`];
+  }
+  return sides.map((d) => {
+    const [x, y] = armEnd(f, d);
+    return `M${x} ${y}L${cx} ${cy}`;
+  });
+}
+
+function drawPipe(paths: string[], p: Palette, flow: boolean): string {
+  const d = paths.join('');
+  return (
+    `<path d="${d}" fill="none" stroke="${INK}" stroke-width="${PIPE + 4}" stroke-linejoin="round"/>` +
+    `<path d="${d}" fill="none" stroke="${p.body}" stroke-width="${PIPE}" stroke-linejoin="round"/>` +
+    `<path d="${d}" fill="none" stroke="${p.light}" stroke-width="5" stroke-linejoin="round" transform="translate(-4 -4)" opacity=".75"/>` +
+    (flow ? `<path d="${d}" fill="none" stroke="#3aa7d8" stroke-width="9" stroke-linejoin="round" opacity=".9"/>` : '')
+  );
+}
+
+/** A coupling band across the pipe near each card edge. */
+function couplings(mask: number, f: Frame, p: Palette): string {
+  let s = '';
+  for (let d = 0; d < 4; d++) {
+    if (!(mask & bit(d))) continue;
+    const [x, y] = armEnd(f, d);
+    const horiz = d === 1 || d === 3;
+    const off = 9;
+    const bx = horiz ? x + (d === 1 ? -off - 9 : off) : x - (PIPE + 10) / 2;
+    const by = horiz ? y - (PIPE + 10) / 2 : y + (d === 2 ? -off - 9 : off);
+    const bw = horiz ? 9 : PIPE + 10;
+    const bh = horiz ? PIPE + 10 : 9;
+    s += `<rect x="${bx}" y="${by}" width="${bw}" height="${bh}" rx="2" fill="${p.dark}" stroke="${INK}" stroke-width="2"/>`;
+  }
   return s;
 }
 
-export function tileSVG(t: Pick<Tile, 'shape' | 'rot' | 'leaky' | 'repaired'>, opts: TileOpts = {}): string {
+/** Crack and water drops where a leaky pipe leaks (static). */
+function leakMark(mask: number, f: Frame, repaired: boolean): string {
+  const d = [0, 1, 2, 3].find((i) => mask & bit(i)) ?? 0;
+  const [ex, ey] = armEnd(f, d);
+  const x = (ex + f.w / 2) / 2;
+  const y = (ey + f.h / 2) / 2;
+  const across = d === 0 || d === 2 ? 0 : 90;
+  if (repaired) {
+    return `<g transform="translate(${x} ${y}) rotate(${across})"><rect x="-17" y="-5" width="34" height="10" rx="3" fill="#c9ccce" stroke="${INK}" stroke-width="2"/></g>`;
+  }
+  const drops = [
+    [-20, -10, 3.2],
+    [19, -14, 2.6],
+    [-24, 8, 2.4],
+    [22, 9, 3],
+    [-6, -22, 2.2],
+  ]
+    .map(([dx, dy, r]) => `<circle cx="${dx}" cy="${dy}" r="${r}" fill="#3aa7d8" stroke="#1b5f80" stroke-width="1"/>`)
+    .join('');
   return (
-    `<svg viewBox="0 0 100 100" class="tile-svg" xmlns="http://www.w3.org/2000/svg">` +
-    `<g transform="rotate(${t.shape === 'valve' || t.shape === 'spout' ? 0 : (t.rot % 4) * 90} 50 50)">${tileInner(t.shape, { ...opts, leaky: t.leaky, repaired: t.repaired })}</g>` +
+    `<g transform="translate(${x} ${y}) rotate(${across})">` +
+    `<path d="M-9 -3L-4 3L0 -4L5 3L9 -2" fill="none" stroke="${INK}" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>` +
+    `</g>` +
+    `<g transform="translate(${x} ${y})">${drops}</g>`
+  );
+}
+
+/** Four different end caps, one per side; the ones in use are solid. */
+function capArt(used: number, f: Frame, p: Palette, all: boolean): string {
+  let s = '';
+  for (let d = 0; d < 4; d++) {
+    const on = all || (used & bit(d)) !== 0;
+    const [ex, ey] = armEnd(f, d);
+    const len = 26;
+    // Inward from the edge.
+    const [ix, iy] = [
+      [0, 1],
+      [-1, 0],
+      [0, -1],
+      [1, 0],
+    ][d];
+    const tx = ex + ix * len;
+    const ty = ey + iy * len;
+    const stub = `M${ex} ${ey}L${tx} ${ty}`;
+    const head = [
+      // hex nut cap
+      `<polygon points="-14,0 -7,-11 7,-11 14,0 7,11 -7,11" fill="${p.dark}" stroke="${INK}" stroke-width="2"/>`,
+      // domed cap
+      `<path d="M-15 -4H15V2A15 13 0 0 1 -15 2Z" fill="${p.body}" stroke="${INK}" stroke-width="2"/>`,
+      // square plug
+      `<rect x="-14" y="-9" width="28" height="18" rx="2" fill="${p.dark}" stroke="${INK}" stroke-width="2"/><rect x="-5" y="-4" width="10" height="8" fill="${p.light}"/>`,
+      // flat cap with rim
+      `<rect x="-16" y="-6" width="32" height="12" rx="5" fill="${p.body}" stroke="${INK}" stroke-width="2"/>`,
+    ][d];
+    const rot = [180, 270, 0, 90][d];
+    s +=
+      `<g opacity="${on ? 1 : 0.28}">` +
+      drawPipe([stub], p, false) +
+      `<g transform="translate(${tx} ${ty}) rotate(${rot})">${head}</g>` +
+      `</g>`;
+  }
+  return s;
+}
+
+function valveArt(f: Frame, color: string, flow: boolean): string {
+  const cx = f.w / 2;
+  const cy = f.h / 2;
+  return (
+    drawPipe([`M${f.w} ${cy}L${cx} ${cy}`], PAL.copper, flow) +
+    couplings(bit(1), f, PAL.copper) +
+    `<rect x="${cx - 22}" y="${cy - 17}" width="34" height="34" rx="7" fill="#b9bec2" stroke="${INK}" stroke-width="2.5"/>` +
+    `<rect x="${cx - 27}" y="${cy - 12}" width="7" height="24" rx="2" fill="#8e959b" stroke="${INK}" stroke-width="2"/>` +
+    `<rect x="${cx - 8}" y="${cy - 34}" width="6" height="18" fill="#8e959b" stroke="${INK}" stroke-width="2"/>` +
+    `<g transform="translate(${cx - 5} ${cy - 36})">` +
+    `<rect x="-22" y="-6" width="44" height="12" rx="6" fill="${color}" stroke="${INK}" stroke-width="2.5"/>` +
+    `<circle r="5" fill="#d9dde0" stroke="${INK}" stroke-width="2"/>` +
+    `</g>`
+  );
+}
+
+function spoutArt(f: Frame, flow: boolean): string {
+  const cx = f.w / 2;
+  const cy = f.h / 2;
+  const path = `M0 ${cy}L${cx - 8} ${cy}Q${cx + 14} ${cy} ${cx + 14} ${cy + 22}`;
+  return (
+    drawPipe([path], PAL.copper, flow) +
+    couplings(bit(3), f, PAL.copper) +
+    `<path d="M${cx + 1} ${cy + 20}H${cx + 27}L${cx + 31} ${cy + 32}H${cx - 3}Z" fill="#b9bec2" stroke="${INK}" stroke-width="2.5" stroke-linejoin="round"/>` +
+    (flow ? `<path d="M${cx + 6} ${cy + 33}H${cx + 22}L${cx + 20} ${f.h}H${cx + 8}Z" fill="#3aa7d8" opacity=".85"/>` : '')
+  );
+}
+
+/** Artwork for a piece, drawn into a frame (100x140 on the board and on cards, 100x100 for icons). */
+function pieceArt(t: Pick<Tile, 'shape' | 'rot' | 'material' | 'mask' | 'repaired'>, f: Frame, opts: TileOpts & { allCaps?: boolean }): string {
+  if (t.shape === 'valve') return valveArt(f, opts.color ?? '#d04030', !!opts.flow);
+  if (t.shape === 'spout') return spoutArt(f, !!opts.flow);
+  const p = PAL[t.material ?? 'copper'];
+  if (t.shape === 'cap') {
+    return capArt(t.mask ?? 0, f, p, !!opts.allCaps) + (t.material === 'leaky' ? leakMark(t.mask || bit(2), f, !!t.repaired) : '');
+  }
+  const mask = shapeMask(t.shape, t.rot);
+  let s = drawPipe(pipePaths(mask, f), p, !!opts.flow) + couplings(mask, f, p);
+  if (t.shape === 'tee') {
+    s += `<rect x="${f.w / 2 - 19}" y="${f.h / 2 - 19}" width="38" height="38" rx="8" fill="${p.body}" stroke="${INK}" stroke-width="2.5"/>`;
+    s += `<rect x="${f.w / 2 - 13}" y="${f.h / 2 - 13}" width="10" height="10" rx="2" fill="${p.light}" opacity=".7"/>`;
+  }
+  if (t.material === 'leaky') s += leakMark(mask, f, !!t.repaired);
+  return s;
+}
+
+/** A piece on the board: a white card, the same shape as a hand card, with the pipe running to its edges. */
+export function tileSVG(t: Pick<Tile, 'shape' | 'rot' | 'material' | 'mask' | 'repaired'>, opts: TileOpts = {}): string {
+  const hgt = opts.square ? 100 : 140;
+  return (
+    `<svg viewBox="0 0 100 ${hgt}" class="tile-svg" xmlns="http://www.w3.org/2000/svg">` +
+    `<rect x="1" y="1" width="98" height="${hgt - 2}" rx="${opts.square ? 5 : 6}" fill="#fbfaf6" stroke="#9a9a92" stroke-width="1.5"/>` +
+    `<g clip-path="url(#${opts.square ? 'clip-art' : 'clip-tile'})">${pieceArt(t, { w: 100, h: hgt }, opts)}</g>` +
     `</svg>`
   );
 }
@@ -231,59 +256,37 @@ export function wrenchSVG(): string {
 
 // ---------------------------------------------------------------- cards
 
-const CARD_THEME: Record<CardRole, { frame: string; paper: string; band: string; ink: string; bandInk: string; label: string }> = {
-  build: { frame: '#6e3815', paper: '#f5e8cb', band: '#b5652e', ink: '#4a2a12', bandInk: '#fff4e0', label: 'PIPE' },
-  sabotage: { frame: '#861f17', paper: '#f6e4d2', band: 'url(#p-hazard)', ink: '#6a1a12', bandInk: '#f2c230', label: 'LEAK' },
-  finish: { frame: '#6e3815', paper: '#f5e8cb', band: '#b5652e', ink: '#4a2a12', bandInk: '#fff4e0', label: 'FINISH' },
+const FONT = `font-family="Nunito, 'Arial Black', sans-serif" font-weight="900"`;
+const TAG: Record<Material | 'spout', { bg: string; ink: string; label: string }> = {
+  copper: { bg: '#c8702f', ink: '#fff', label: 'COPPER' },
+  lead: { bg: '#6d747a', ink: '#fff', label: 'LEAD' },
+  leaky: { bg: '#c0392b', ink: '#fff', label: 'LEAKY' },
+  spout: { bg: '#2a7fb0', ink: '#fff', label: 'SPOUT' },
 };
 
-const FONT = `font-family="Bungee, Impact, 'Arial Black', sans-serif"`;
-
+/** A hand card: upright, white, with the pipe drawn to its edges and a small material tag. */
 export function cardSVG(kind: CardKind | 'spout', minLength = 8): string {
-  const info = CARD_INFO[kind];
-  const th = CARD_THEME[info.role];
-  const shape = cardShape(kind);
-  const art = tileInner(shape!, { leaky: isLeakCard(kind), flow: kind === 'spout' });
-  const titleBox = info.role === 'sabotage' ? `<rect x="23" y="8.5" width="54" height="13" rx="3" fill="#1d1d1d"/>` : '';
-  const foot = kind === 'spout' ? `MAIN LINE ${minLength}+` : th.label;
-  const rivets = [
-    [9.5, 30],
-    [90.5, 30],
-    [9.5, 129],
-    [90.5, 129],
-  ]
-    .map(([x, y]) => `<circle cx="${x}" cy="${y}" r="1.7" fill="${th.frame}" opacity=".55"/>`)
-    .join('');
+  const shape = cardShape(kind)!;
+  const material = kind === 'spout' ? undefined : (cardMaterial(kind) ?? undefined);
+  const tag = TAG[material ?? 'spout'];
+  const label = kind === 'spout' ? `SPOUT \u00b7 ${minLength}+` : tag.label;
+  const tagW = label.length * 6.2 + 10;
+  const art = pieceArt({ shape, rot: 0, material, mask: 15 }, { w: 100, h: 140 }, { allCaps: true });
   return (
     `<svg viewBox="0 0 100 140" class="card-svg" xmlns="http://www.w3.org/2000/svg">` +
-    `<rect x="1" y="1" width="98" height="138" rx="9" fill="${th.frame}"/>` +
-    `<rect x="4.5" y="4.5" width="91" height="131" rx="6.5" fill="${th.paper}"/>` +
-    `<path d="M4.5 25V11A6.5 6.5 0 0 1 11 4.5H89A6.5 6.5 0 0 1 95.5 11V25Z" fill="${th.band}"/>` +
-    titleBox +
-    `<text x="50" y="18.8" text-anchor="middle" ${FONT} font-size="10" fill="${th.bandInk}" letter-spacing=".5">${info.short}</text>` +
-    `<g transform="translate(13 29) scale(.74)">` +
-    `<rect width="100" height="100" rx="5" fill="url(#p-bp)"/>` +
-    `<g clip-path="url(#clip-art)">${art}</g>` +
-    `<rect width="100" height="100" rx="5" fill="none" stroke="${th.frame}" stroke-width="2.5"/>` +
-    `</g>` +
-    `<text x="50" y="121.5" text-anchor="middle" ${FONT} font-size="8.5" fill="${th.ink}" letter-spacing=".8">${foot}</text>` +
-    rivets +
+    `<rect x="1" y="1" width="98" height="138" rx="7" fill="#fbfaf6" stroke="#2b2b2b" stroke-width="2"/>` +
+    `<g clip-path="url(#clip-card)">${art}</g>` +
+    `<rect x="5" y="${140 - 19}" width="${tagW}" height="14" rx="7" fill="${tag.bg}" stroke="${INK}" stroke-width="1.2"/>` +
+    `<text x="${5 + tagW / 2}" y="${140 - 9}" text-anchor="middle" ${FONT} font-size="9" fill="${tag.ink}" letter-spacing=".4">${label}</text>` +
     `</svg>`
   );
 }
 
+/** Back of a card: a plain flat color. */
 export function cardBackSVG(): string {
-  const loop = 'M22 30H62A16 16 0 0 1 78 46V60A12 12 0 0 1 66 72H34A12 12 0 0 0 22 84V96A16 16 0 0 0 38 112H78';
   return (
     `<svg viewBox="0 0 100 140" class="card-svg" xmlns="http://www.w3.org/2000/svg">` +
-    `<rect x="1" y="1" width="98" height="138" rx="9" fill="#0f2233" stroke="#c9a24a" stroke-width="2.5"/>` +
-    `<rect x="7" y="7" width="86" height="126" rx="6" fill="url(#p-bp)" stroke="#c9a24a" stroke-opacity=".55"/>` +
-    `<g transform="scale(.5) translate(50 0)" opacity=".9">${pipeBody([loop], COPPER, false)}</g>` +
-    `<g transform="translate(50 70)">` +
-    `<circle r="20" fill="#0f2233" stroke="#c9a24a" stroke-width="2.5"/>` +
-    `<path d="M0 -13C0 -13 -9 -2 -9 4.5A9 9 0 0 0 9 4.5C9 -2 0 -13 0 -13Z" fill="url(#g-water)" stroke="#0f3a47" stroke-width="1.2"/>` +
-    `</g>` +
-    `<text x="50" y="124" text-anchor="middle" ${FONT} font-size="9.5" fill="#e7c76a" letter-spacing="1">SPILLWAY</text>` +
+    `<rect x="1" y="1" width="98" height="138" rx="7" fill="#1f5e86" stroke="#123a55" stroke-width="2.5"/>` +
     `</svg>`
   );
 }
@@ -291,24 +294,26 @@ export function cardBackSVG(): string {
 // ---------------------------------------------------------------- mini map
 
 export function miniBoardSVG(board: Board, color: string): string {
+  // Cells keep the 5:7 card shape of the main board.
   const cs = 10;
+  const ch = 14;
   const b = boardBounds(board);
   // Always show at least a 9x5 area so small pipelines don't look huge.
   const w = Math.max(9, b.maxX - b.minX + 3);
   const hgt = Math.max(5, b.maxY - b.minY + 3);
   const ox = b.minX - 1 - Math.floor((w - (b.maxX - b.minX + 3)) / 2);
   const oy = b.minY - 1 - Math.floor((hgt - (b.maxY - b.minY + 3)) / 2);
-  let s = `<svg viewBox="0 0 ${w * cs} ${hgt * cs}" class="mini-board" xmlns="http://www.w3.org/2000/svg">`;
-  s += `<rect width="${w * cs}" height="${hgt * cs}" fill="url(#p-bp)"/>`;
+  let s = `<svg viewBox="0 0 ${w * cs} ${hgt * ch}" class="mini-board" xmlns="http://www.w3.org/2000/svg">`;
+  s += `<rect width="${w * cs}" height="${hgt * ch}" fill="url(#p-bp)"/>`;
   for (const [k, t] of Object.entries(board)) {
     const { x, y } = parseKey(k);
     const cx = (x - ox) * cs + cs / 2;
-    const cy = (y - oy) * cs + cs / 2;
+    const cy = (y - oy) * ch + ch / 2;
     const m = tileMask(t);
-    const stroke = isBlocking(t) ? '#ff5a4a' : t.leaky ? '#c9a27a' : '#de8b4f';
+    const stroke = isBlocking(t) ? '#ff5a4a' : t.material === 'copper' || !t.material ? '#de8b4f' : '#b4bcc2';
     for (let d = 0; d < 4; d++) {
       if (!(m & bit(d))) continue;
-      s += `<line x1="${cx}" y1="${cy}" x2="${cx + DX[d] * 5}" y2="${cy + DY[d] * 5}" stroke="${stroke}" stroke-width="3.4" stroke-linecap="round"/>`;
+      s += `<line x1="${cx}" y1="${cy}" x2="${cx + DX[d] * 5}" y2="${cy + DY[d] * 7}" stroke="${stroke}" stroke-width="3.4" stroke-linecap="round"/>`;
     }
     if (t.shape === 'valve') s += `<circle cx="${cx}" cy="${cy}" r="3.8" fill="${color}" stroke="#111" stroke-width="1"/>`;
     if (t.shape === 'spout') s += `<circle cx="${cx}" cy="${cy}" r="3.6" fill="#62d4ff" stroke="#0f3a47" stroke-width="1"/>`;
@@ -318,17 +323,6 @@ export function miniBoardSVG(board: Board, color: string): string {
 }
 
 // ---------------------------------------------------------------- logo & icons
-
-export function logoSVG(size = 64): string {
-  return (
-    `<svg viewBox="0 0 100 100" width="${size}" height="${size}" class="logo-mark" xmlns="http://www.w3.org/2000/svg">` +
-    `<g transform="translate(-8 10) scale(.9)">${pipeBody(['M10 18H48A20 20 0 0 1 68 38V52'], COPPER, false)}</g>` +
-    `<rect x="40" y="48" width="38" height="9" rx="2" fill="url(#g-brass)" stroke="#3b2a10" stroke-width="1.6" transform="translate(-6 0)"/>` +
-    `<path d="M53 62C53 62 40 77 40 86A13 13 0 0 0 66 86C66 77 53 62 53 62Z" fill="url(#g-water)" stroke="#0f3a47" stroke-width="2"/>` +
-    `<ellipse cx="48" cy="83" rx="3" ry="5" fill="#fff" opacity=".6"/>` +
-    `</svg>`
-  );
-}
 
 const ico = (body: string, vb = '0 0 24 24') =>
   `<svg viewBox="${vb}" class="ico" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">${body}</svg>`;

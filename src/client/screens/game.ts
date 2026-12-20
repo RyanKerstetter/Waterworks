@@ -6,16 +6,15 @@ import type { CardKind, GameView, LobbyView, PlayerView, PlayKind } from '../../
 import {
   boardBounds,
   CARD_INFO,
-  cardShape,
   findTargets,
   isBlocking,
   isLeakCard,
   key,
+  makeTile,
   ordinal,
   parseKey,
   socketCells,
   SPOUT_ID,
-  unscrewSet,
   VALVE_KEY,
 } from '../../shared/rules';
 import { cardBackSVG, cardSVG, ICON, miniBoardSVG, tileSVG, wrenchSVG } from '../art';
@@ -30,7 +29,9 @@ export interface GameActions {
   leave(): Promise<void>;
 }
 
-const CELL = 100; // world units per cell
+// World units per cell: the same 5:7 shape as a card in the hand.
+const CELL_W = 100;
+const CELL_H = 140;
 const WRENCH_ID = 'WRENCH';
 
 interface Sel {
@@ -86,6 +87,9 @@ export class GameScreen {
   private rotateBtn: HTMLButtonElement;
 
   private viewport = h('div', { class: 'viewport' });
+  private grid = h('canvas', { class: 'grid' });
+  private gridSizer = new ResizeObserver(() => this.drawGrid());
+  private glideRaf = 0;
   private world = h('div', { class: 'world' });
   private tileLayer = h('div', { class: 'layer' });
   private markLayer = h('div', { class: 'layer marks' });
@@ -109,7 +113,8 @@ export class GameScreen {
     private actions: GameActions,
   ) {
     this.world.append(this.tileLayer, this.markLayer);
-    this.viewport.append(this.world);
+    this.viewport.append(this.grid, this.world);
+    this.gridSizer.observe(this.viewport);
 
     this.soundBtn = h('button', {
       class: 'icon-btn',
@@ -232,6 +237,8 @@ export class GameScreen {
 
   destroy() {
     clearInterval(this.timer);
+    cancelAnimationFrame(this.glideRaf);
+    this.gridSizer.disconnect();
     window.removeEventListener('keydown', this.onKey);
     this.endPress();
   }
@@ -281,8 +288,8 @@ export class GameScreen {
         sfx.win();
         const place = this.player(lm.actor)?.place ?? 0;
         toast(lm.actor === this.me ? `You finished ${ordinal(place)}!` : `${this.pname(lm.actor)} finished ${ordinal(place)}.`, 'water', 4000);
-      } else if (lm.type === 'wrench') sfx.wrench();
-      else if (lm.type === 'pipe' || lm.type === 'unscrew') sfx.clank();
+      } else if (lm.type === 'wrench' || lm.type === 'repair') sfx.wrench();
+      else if (lm.type === 'pipe') sfx.clank();
       else if (lm.type === 'discard') sfx.drip();
     }
     if (g.current !== this.lastCurrent) {
@@ -379,25 +386,23 @@ export class GameScreen {
   private revealTargets() {
     if (!this.targets.size) return;
     const a = this.freeArea();
-    const s = CELL * this.cam.zoom;
+    const sx = CELL_W * this.cam.zoom;
+    const sy = CELL_H * this.cam.zoom;
     const cx = (a.x0 + a.x1) / 2;
     const cy = (a.y0 + a.y1) / 2;
     let best: { x: number; y: number; d: number } | null = null;
     for (const k of this.targets.keys()) {
       const { x, y } = parseKey(k);
-      const px = this.cam.x + (x + 0.5) * s;
-      const py = this.cam.y + (y + 0.5) * s;
-      if (px > a.x0 + s / 3 && px < a.x1 - s / 3 && py > a.y0 + s / 3 && py < a.y1 - s / 3) return;
+      const px = this.cam.x + (x + 0.5) * sx;
+      const py = this.cam.y + (y + 0.5) * sy;
+      if (px > a.x0 + sx / 3 && px < a.x1 - sx / 3 && py > a.y0 + sy / 3 && py < a.y1 - sy / 3) return;
       const d = Math.hypot(px - cx, py - cy);
       if (!best || d < best.d) best = { x: px, y: py, d };
     }
     if (!best) return;
-    this.cam.x += cx - best.x;
-    this.cam.y += cy - best.y;
-    this.cams.set(this.viewing, { ...this.cam });
-    this.viewport.classList.add('glide');
-    this.applyCam();
-    setTimeout(() => this.viewport.classList.remove('glide'), 350);
+    const to = { ...this.cam, x: this.cam.x + cx - best.x, y: this.cam.y + cy - best.y };
+    this.cams.set(this.viewing, { ...to });
+    this.glideTo(to);
   }
 
   private computeTargets() {
@@ -419,7 +424,8 @@ export class GameScreen {
       this.chosen.set(this.hover, next);
       this.pref = next;
     } else {
-      this.pref = (this.pref + dir + 4) % 4;
+      // Cards can only be turned end for end.
+      this.pref = (this.pref + 2) % 4;
       this.chosen.clear();
     }
     sfx.tick();
@@ -485,13 +491,74 @@ export class GameScreen {
   private applyCam() {
     const c = this.cam;
     this.world.style.transform = `translate(${c.x}px, ${c.y}px) scale(${c.zoom})`;
-    const s = CELL * c.zoom;
-    this.viewport.style.backgroundSize = `${s}px ${s}px, ${s}px ${s}px, ${s / 4}px ${s / 4}px, ${s / 4}px ${s / 4}px, auto`;
-    this.viewport.style.backgroundPosition = `${c.x}px ${c.y}px, ${c.x}px ${c.y}px, ${c.x}px ${c.y}px, ${c.x}px ${c.y}px, 0 0`;
+    this.drawGrid();
+  }
+
+  /** Short eased camera move, redrawing the grid each frame. Any other camera change cancels it. */
+  private glideTo(to: Cam) {
+    cancelAnimationFrame(this.glideRaf);
+    const from = { ...this.cam };
+    const t0 = performance.now();
+    const step = (now: number) => {
+      const t = Math.min(1, (now - t0) / 300);
+      const e = 1 - (1 - t) ** 3;
+      this.cam = {
+        zoom: from.zoom + (to.zoom - from.zoom) * e,
+        x: from.x + (to.x - from.x) * e,
+        y: from.y + (to.y - from.y) * e,
+      };
+      this.applyCam();
+      this.glideRaf = t < 1 ? requestAnimationFrame(step) : 0;
+    };
+    this.glideRaf = requestAnimationFrame(step);
+  }
+
+  private stopGlide() {
+    cancelAnimationFrame(this.glideRaf);
+    this.glideRaf = 0;
+  }
+
+  /**
+   * The blueprint grid: a line on every cell edge and fainter lines at quarter cells.
+   * Drawn on a canvas with every line snapped to a whole device pixel, so none go missing
+   * at odd zoom levels (CSS gradient grids drop lines there).
+   */
+  private drawGrid() {
+    const cv = this.grid;
+    const r = this.viewport.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    const W = Math.round(r.width * dpr);
+    const H = Math.round(r.height * dpr);
+    if (!W || !H) return;
+    if (cv.width !== W || cv.height !== H) {
+      cv.width = W;
+      cv.height = H;
+    }
+    const ctx = cv.getContext('2d');
+    if (!ctx) return;
+    ctx.clearRect(0, 0, W, H);
+    const lw = Math.max(1, Math.round(dpr));
+    const { x, y, zoom } = this.cam;
+    const axis = (step: number, offset: number, size: number, vertical: boolean) => {
+      const minor = step / 4;
+      const first = Math.floor(-offset / minor);
+      for (let i = first; offset + i * minor <= size; i++) {
+        const p = Math.floor(offset + i * minor);
+        if (p < 0) continue;
+        const major = ((i % 4) + 4) % 4 === 0;
+        if (minor < 5 && !major) continue; // too dense when zoomed far out
+        ctx.fillStyle = major ? 'rgba(170, 215, 250, 0.2)' : 'rgba(170, 215, 250, 0.06)';
+        if (vertical) ctx.fillRect(p, 0, lw, H);
+        else ctx.fillRect(0, p, W, lw);
+      }
+    };
+    axis(CELL_W * zoom * dpr, x * dpr, W, true);
+    axis(CELL_H * zoom * dpr, y * dpr, H, false);
   }
 
   /** Fit a board into the area not covered by panels. */
   private centerOn(id: string, force = false) {
+    this.stopGlide();
     const saved = this.cams.get(id);
     if (saved && !force) {
       this.cam = { ...saved };
@@ -509,11 +576,11 @@ export class GameScreen {
     const bottom = mobile ? 170 : 200;
     const aw = Math.max(200, r.width - left - right);
     const ah = Math.max(200, r.height - top - bottom);
-    const w = (b.maxX - b.minX + 3) * CELL;
-    const hh = (b.maxY - b.minY + 3) * CELL;
+    const w = (b.maxX - b.minX + 3) * CELL_W;
+    const hh = (b.maxY - b.minY + 3) * CELL_H;
     const zoom = Math.max(0.3, Math.min(0.9, aw / w, ah / hh));
-    const cx = ((b.minX + b.maxX + 1) / 2) * CELL;
-    const cy = ((b.minY + b.maxY + 1) / 2) * CELL;
+    const cx = ((b.minX + b.maxX + 1) / 2) * CELL_W;
+    const cy = ((b.minY + b.maxY + 1) / 2) * CELL_H;
     this.cam = { zoom, x: left + aw / 2 - cx * zoom, y: top + ah / 2 - cy * zoom };
     this.cams.set(id, { ...this.cam });
     this.applyCam();
@@ -523,6 +590,7 @@ export class GameScreen {
     const r = this.viewport.getBoundingClientRect();
     const ax = px ?? r.width / 2;
     const ay = py ?? r.height / 2;
+    this.stopGlide();
     const z = Math.max(0.25, Math.min(1.6, this.cam.zoom * f));
     const k = z / this.cam.zoom;
     this.cam = { zoom: z, x: ax - (ax - this.cam.x) * k, y: ay - (ay - this.cam.y) * k };
@@ -534,7 +602,7 @@ export class GameScreen {
     const r = this.viewport.getBoundingClientRect();
     const wx = (clientX - r.left - this.cam.x) / this.cam.zoom;
     const wy = (clientY - r.top - this.cam.y) / this.cam.zoom;
-    return key(Math.floor(wx / CELL), Math.floor(wy / CELL));
+    return key(Math.floor(wx / CELL_W), Math.floor(wy / CELL_H));
   }
 
   private switchView(id: string) {
@@ -552,6 +620,7 @@ export class GameScreen {
 
   private onViewDown = (e: PointerEvent) => {
     if (e.button !== 0) return;
+    this.stopGlide();
     try {
       this.viewport.setPointerCapture(e.pointerId);
     } catch {
@@ -638,7 +707,8 @@ export class GameScreen {
     const right = mobile ? 0 : Math.min(350, r.width * 0.28);
     const cx = left + (r.width - left - right) / 2;
     const cy = 60 + (r.height - 60 - (mobile ? 170 : 200)) / 2;
-    this.cam = { zoom: z, x: cx - CELL * 0.5 * z, y: cy - CELL * 0.5 * z };
+    this.stopGlide();
+    this.cam = { zoom: z, x: cx - CELL_W * 0.5 * z, y: cy - CELL_H * 0.5 * z };
     this.cams.set(this.viewing, { ...this.cam });
     this.applyCam();
   }
@@ -880,35 +950,20 @@ export class GameScreen {
     const own = id === this.me;
     const flow = p.place != null;
     const lm = g.lastMove;
-    const canUnscrew = this.myTurn && own && this.active && !g.mustDiscard;
 
     for (const [k, t] of Object.entries(board)) {
       const { x, y } = parseKey(k);
       const el = h('div', { class: 'tile', html: tileSVG(t, { color: p.color, flow }) });
-      el.style.left = `${x * CELL}px`;
-      el.style.top = `${y * CELL}px`;
+      el.style.left = `${x * CELL_W}px`;
+      el.style.top = `${y * CELL_H}px`;
       if (isBlocking(t)) {
         el.classList.add('leaking');
         el.title = `Leak from ${this.pname(t.by)}`;
       }
       if (t.wrench) el.append(h('div', { class: 'wrench-on', html: wrenchSVG() }));
-      if (lm && lm.target === id && lm.cell === k && lm.type !== 'unscrew') {
+      if (lm && lm.target === id && lm.cell === k) {
         el.classList.add('last');
         if (lm.seq > this.poppedMove) el.classList.add('pop');
-      }
-      if (canUnscrew && t.shape !== 'valve' && t.shape !== 'spout') {
-        el.append(
-          h('button', {
-            class: 'unscrew',
-            title: 'Remove this pipe (uses your turn)',
-            html: ICON.bolt,
-            onpointerdown: (e: Event) => e.stopPropagation(),
-            onclick: (e: Event) => {
-              e.stopPropagation();
-              void this.unscrew(k);
-            },
-          }),
-        );
       }
       if (k === VALVE_KEY) this.addWrenchPieces(el, p, own);
       this.tileLayer.append(el);
@@ -938,12 +993,12 @@ export class GameScreen {
     if (!board || !p) return;
     const place = (k: string, el: HTMLElement) => {
       const { x, y } = parseKey(k);
-      el.style.left = `${x * CELL}px`;
-      el.style.top = `${y * CELL}px`;
+      el.style.left = `${x * CELL_W}px`;
+      el.style.top = `${y * CELL_H}px`;
       this.markLayer.append(el);
     };
     const s = this.sel;
-    this.rotateBtn.hidden = !s || s.kind === 'wrench' || s.kind === 'spout' || s.kind === 'cross' || !this.targets.size;
+    this.rotateBtn.hidden = !s || ![...this.targets.values()].some((r) => r.length > 1);
     this.world.classList.toggle('has-sel', !!s);
     this.world.classList.toggle('sabotage', !!s && isLeakCard(s.kind));
     this.world.classList.toggle('repair', s?.kind === 'wrench');
@@ -956,7 +1011,9 @@ export class GameScreen {
       const ghost =
         s.kind === 'wrench'
           ? wrenchSVG()
-          : tileSVG({ shape: cardShape(s.kind)!, rot: this.rotFor(k), leaky: isLeakCard(s.kind) }, { color: p.color, flow: s.kind === 'spout' });
+          : s.kind === 'spout'
+            ? tileSVG({ shape: 'spout', rot: 0 })
+            : tileSVG(makeTile(board, s.kind, k, this.rotFor(k)), { color: p.color });
       const el = h('div', { class: `target${hov ? ' hover' : ''}${board[k] ? ' cover' : ''}`, html: ghost });
       if (hov && (this.targets.get(k)?.length ?? 0) > 1) el.append(h('div', { class: 'rot-hint', html: ICON.rotate, title: 'R or right-click to rotate' }));
       place(k, el);
@@ -1028,7 +1085,7 @@ export class GameScreen {
       return h(
         'div',
         { class: `pod pod${i + 1}` },
-        h('div', { class: 'pod-valve', html: tileSVG({ shape: 'valve', rot: 0 }, { color: p.color }) }),
+        h('div', { class: 'pod-valve', html: tileSVG({ shape: 'valve', rot: 0 }, { color: p.color, square: true }) }),
         h('div', { class: 'pod-name', style: { color: p.color } }, p.name),
         h('div', { class: 'pod-block' }, h('span', null, ordinal(i + 1))),
       );
@@ -1082,14 +1139,5 @@ export class GameScreen {
     if (await confirmDialog('Leave the game?', playing ? 'You will be removed from this game.' : 'You can rejoin with the code.', 'Leave')) {
       await this.actions.leave();
     }
-  }
-
-  private async unscrew(k: string) {
-    const extra = unscrewSet(this.g.boards[this.me], k).length - 1;
-    const body = extra > 0 ? `This also removes ${extra} pipe${extra > 1 ? 's' : ''} that would be cut off. Uses your turn.` : 'Uses your turn.';
-    if (!(await confirmDialog('Remove this pipe?', body, 'Remove'))) return;
-    const { x, y } = parseKey(k);
-    const r = await call('game:unscrew', { x, y });
-    if (!r.ok) toast(r.error, 'bad');
   }
 }

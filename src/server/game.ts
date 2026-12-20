@@ -5,20 +5,18 @@ import { randomInt } from 'node:crypto';
 import type { Board, Card, CardKind, GameView, LastMove, MoveType, PlayAction } from '../shared/types';
 import {
   analyze,
-  cardShape,
-  DECK_SET,
-  deckSets,
   findTargets,
-  HAND_MAX,
   HAND_START,
+  HAND_TURN,
   isBlocking,
   isLeakCard,
   key,
+  makeTile,
   newBoard,
   SPOUT_ID,
-  unscrewSet,
   WRENCHES,
 } from '../shared/rules';
+import { type DeckCounts, loadDeck } from './deck';
 
 export interface Seat {
   id: string;
@@ -52,6 +50,8 @@ export class Game {
   turnIdx = 0;
   turn = 1;
   over = false;
+  /** The game ended because the pipe cards ran out, not because all but one finished. */
+  stalled = false;
   /** The current player used a wrench and must discard to end the turn. */
   mustDiscard = false;
   private seq = 0;
@@ -61,10 +61,10 @@ export class Game {
     seats: Seat[],
     readonly minLength: number,
     private readonly rand: Rand = randomInt,
+    deck: DeckCounts = loadDeck(),
   ) {
-    const sets = deckSets(seats.length);
-    for (const [kind, count] of Object.entries(DECK_SET) as [CardKind, number][]) {
-      for (let i = 0; i < count * sets; i++) this.deck.push({ id: `c${++this.cardSeq}`, kind });
+    for (const [kind, count] of Object.entries(deck) as [CardKind, number][]) {
+      for (let i = 0; i < count; i++) this.deck.push({ id: `c${++this.cardSeq}`, kind });
     }
     shuffle(this.deck, rand);
     for (const s of seats) this.seat(s);
@@ -124,7 +124,9 @@ export class Game {
     if (a.cardId === SPOUT_ID) {
       const board = this.boards.get(pid)!;
       const rots = findTargets('spout', board, { own: true, minLength: this.minLength }).get(k);
-      if (!rots?.includes(rot)) return `The spout needs a leak-free pipeline with a main line of at least ${this.minLength}.`;
+      if (!rots?.includes(rot)) {
+        return `The spout needs a leak-free pipeline with every other end capped and at least ${this.minLength} pipe cards, ending in a pipe pointing right.`;
+      }
       board[k] = { shape: 'spout', rot, by: pid };
       this.standings.push(pid);
       const hand = this.hands.get(pid)!;
@@ -147,14 +149,23 @@ export class Game {
 
     const rots = findTargets(card.kind, board, { own, minLength: this.minLength }).get(k);
     if (!rots || !rots.includes(rot)) {
-      return isLeakCard(card.kind) ? "Leaks go on an opponent's pipeline." : "That piece doesn't fit there.";
+      const leakOnBoard = Object.values(board).some(isBlocking);
+      if (isLeakCard(card.kind)) {
+        return leakOnBoard
+          ? 'That pipeline already has a leak.'
+          : "Leaks go on an open end of an opponent's pipeline, or on top of their last card if it's lead of the same shape.";
+      }
+      if (leakOnBoard) return 'Fix your leak first: a wrench, or a good pipe of the same shape on top.';
+      return "That piece doesn't fit there.";
     }
     hand.splice(ci, 1);
-    const leak = isLeakCard(card.kind);
     const covered = board[k];
-    if (covered?.card) this.discard.push({ id: `c${++this.cardSeq}`, kind: covered.card });
-    board[k] = { shape: cardShape(card.kind)!, rot, by: pid, card: card.kind, ...(leak ? { leaky: true } : {}) };
-    this.move(pid, target, k, leak ? 'leak' : 'pipe');
+    // A covered card stays underneath on the table, as in the real game; it never returns to the deck.
+    const tile = makeTile(board, card.kind, k, rot, pid);
+    // A good pipe laid over a leak repairs it for good.
+    if (covered && own) tile.repaired = true;
+    board[k] = tile;
+    this.move(pid, target, k, isLeakCard(card.kind) ? 'leak' : covered ? 'repair' : 'pipe');
     this.endTurn();
     return null;
   }
@@ -188,26 +199,6 @@ export class Game {
     const [card] = hand.splice(ci, 1);
     this.discard.push(card);
     this.move(pid, pid, null, 'discard');
-    this.endTurn();
-    return null;
-  }
-
-  /** Remove one of your pieces; anything cut off from the valve comes off too. */
-  unscrew(pid: string, x: number, y: number): string | null {
-    const err = this.guard(pid);
-    if (err) return err;
-    if (this.mustDiscard) return 'Discard a card to finish your turn.';
-    if (!validInt(x) || !validInt(y)) return 'Invalid move.';
-    const board = this.boards.get(pid)!;
-    const k = key(x, y);
-    const gone = unscrewSet(board, k);
-    if (!gone.length) return "That piece can't be removed.";
-    for (const g of gone) {
-      const t = board[g];
-      if (t.card) this.discard.push({ id: `c${++this.cardSeq}`, kind: t.card });
-      delete board[g];
-    }
-    this.move(pid, pid, k, 'unscrew');
     this.endTurn();
     return null;
   }
@@ -294,14 +285,15 @@ export class Game {
     this.advance();
   }
 
-  /** Draw at the start of every turn. */
+  /** Draw up to 6 at the start of every turn. */
   private startTurn() {
     const id = this.current();
     if (!id) return;
     const hand = this.hands.get(id)!;
-    if (hand.length < HAND_MAX) {
+    while (hand.length < HAND_TURN) {
       const c = this.draw();
-      if (c) hand.push(c);
+      if (!c) break;
+      hand.push(c);
     }
   }
 
@@ -331,9 +323,36 @@ export class Game {
   private checkOver(): boolean {
     if (this.over) return true;
     const active = this.order.filter((id) => this.isActive(id));
-    if (active.length > 1) return false;
+    if (active.length > 1) {
+      if (!this.outOfPipe(active)) return false;
+      // Nobody can make progress any more: the remaining places go by pipeline length.
+      this.stalled = true;
+      const reach = (id: string) => analyze(this.boards.get(id)!).reach;
+      this.standings.push(...[...active].sort((a, b) => reach(b) - reach(a)));
+      this.over = true;
+      return true;
+    }
     if (active.length === 1) this.standings.push(active[0]);
     this.over = true;
+    return true;
+  }
+
+  /**
+   * True when no remaining player can ever add to their pipeline again: no copper or lead
+   * card anywhere (draw pile, discard pile or any hand) fits their board, no wrench can fix
+   * their leak, and no spout can go down. This only happens late in a game that keeps going
+   * after the first finisher, once the pipe cards are used up.
+   */
+  private outOfPipe(active: string[]): boolean {
+    const kinds = new Set<CardKind>();
+    for (const c of [...this.deck, ...this.discard, ...[...this.hands.values()].flat()]) if (!isLeakCard(c.kind)) kinds.add(c.kind);
+    for (const id of active) {
+      const board = this.boards.get(id)!;
+      const own = { own: true, minLength: this.minLength };
+      if (findTargets('spout', board, own).size) return false;
+      if ((this.wrenches.get(id) ?? 0) > 0 && findTargets('wrench', board, own).size) return false;
+      for (const k of kinds) if (findTargets(k, board, own).size) return false;
+    }
     return true;
   }
 }

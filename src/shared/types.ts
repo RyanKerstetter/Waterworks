@@ -1,10 +1,15 @@
 // Types shared by the Spillway server and client.
 
-export type Shape = 'straight' | 'elbow' | 'tee' | 'cross' | 'valve' | 'spout';
-
-export type PipeKind = 'straight' | 'elbow' | 'tee' | 'cross';
-export type LeakKind = 'leaky_straight' | 'leaky_elbow' | 'leaky_tee';
-export type CardKind = PipeKind | LeakKind;
+/**
+ * Card shapes. Cards always stay upright and may only be turned end for end (rot 0 or 2),
+ * so straights are fixed horizontal or vertical, each elbow keeps its chirality, and a T
+ * is always upright (or upside down). A cap closes every open end pointing into its square.
+ */
+export type PipeShape = 'straight_h' | 'straight_v' | 'elbow_a' | 'elbow_b' | 'tee' | 'cap';
+export type Shape = PipeShape | 'valve' | 'spout';
+/** Copper never leaks, lead can be leaked on, leaky is lead that is already leaking. */
+export type Material = 'copper' | 'lead' | 'leaky';
+export type CardKind = `${Material}_${PipeShape}`;
 /** Everything a player can select and place: a hand card, their spout, or a wrench piece. */
 export type PlayKind = CardKind | 'spout' | 'wrench';
 
@@ -15,15 +20,18 @@ export interface Card {
 
 export interface Tile {
   shape: Shape;
-  /** Quarter turns clockwise, 0-3. */
+  /** 0 or 2: turned end for end. */
   rot: number;
-  leaky?: boolean;
+  material?: Material;
+  /** Caps only: the sides it closes off (N/E/S/W bit flags), fixed when placed. */
+  mask?: number;
+  /** A leak that was fixed, or a pipe laid over a leak. It can't be damaged again. */
   repaired?: boolean;
   /** A wrench piece sits on this repaired pipe. */
   wrench?: boolean;
   /** Id of the player who placed it. */
   by?: string;
-  /** The card it came from; goes to the discard pile if removed. */
+  /** The card it came from; goes to the discard pile if covered. */
   card?: CardKind;
 }
 
@@ -66,7 +74,7 @@ export interface PlayerView {
   leaks: number;
 }
 
-export type MoveType = 'pipe' | 'leak' | 'wrench' | 'spout' | 'unscrew' | 'discard' | 'pass';
+export type MoveType = 'pipe' | 'leak' | 'repair' | 'wrench' | 'spout' | 'discard' | 'pass';
 
 export interface LastMove {
   seq: number;

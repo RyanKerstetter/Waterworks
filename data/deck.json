@@ -1,0 +1,26 @@
+{
+  "copper": {
+    "straight_h": 8,
+    "straight_v": 8,
+    "elbow_a": 5,
+    "elbow_b": 5,
+    "tee": 3,
+    "cap": 3
+  },
+  "lead": {
+    "straight_h": 8,
+    "straight_v": 8,
+    "elbow_a": 5,
+    "elbow_b": 5,
+    "tee": 3,
+    "cap": 3
+  },
+  "leaky": {
+    "straight_h": 5,
+    "straight_v": 5,
+    "elbow_a": 4,
+    "elbow_b": 4,
+    "tee": 3,
+    "cap": 3
+  }
+}
