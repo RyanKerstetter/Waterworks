@@ -1,4 +1,4 @@
-// HTTP + Socket.IO server for Spillway.
+// HTTP + Socket.IO server for Waterworks.
 
 import express from 'express';
 import fs from 'node:fs';
@@ -27,8 +27,13 @@ export function createGameServer(): { http: HttpServer; io: Server; lobbies: Lob
   const app = express();
   app.disable('x-powered-by');
 
+  // The game host polls this to check that the server is up.
+  app.get('/health', (_req, res) => {
+    res.type('text').send('ok');
+  });
+
   app.get('/api/info', (_req, res) => {
-    res.json({ lan: lanAddresses(), lobbies: lobbies.lobbyCount });
+    res.json({ lobbies: lobbies.lobbyCount });
   });
 
   if (fs.existsSync(path.join(clientDir, 'index.html'))) {

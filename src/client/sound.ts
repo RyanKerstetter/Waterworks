@@ -2,13 +2,13 @@
 
 let ctx: AudioContext | null = null;
 let unlocked = false;
-let muted = localStorage.getItem('spillway.muted') === '1';
+let muted = localStorage.getItem('waterworks.muted') === '1';
 
 export const isMuted = () => muted;
 
 export function toggleMute(): boolean {
   muted = !muted;
-  localStorage.setItem('spillway.muted', muted ? '1' : '0');
+  localStorage.setItem('waterworks.muted', muted ? '1' : '0');
   return muted;
 }
 

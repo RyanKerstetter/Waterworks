@@ -1,4 +1,4 @@
-// Original vector art for Spillway: flat, classic-looking pipe cards.
+// Original vector art for Waterworks: flat, classic-looking pipe cards.
 
 import type { Board, CardKind, Material, Tile } from '../shared/types';
 import { bit, boardBounds, cardMaterial, cardShape, DX, DY, isBlocking, parseKey, shapeMask, tileMask } from '../shared/rules';

@@ -1,13 +1,14 @@
 {
-  "name": "spillway",
+  "name": "waterworks",
   "version": "1.0.0",
-  "description": "Spillway: an original multiplayer pipe-laying card game (TypeScript, Socket.IO).",
+  "description": "Waterworks: an original multiplayer pipe-laying card game (TypeScript, Socket.IO).",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "concurrently -k -n server,client -c cyan,magenta \"tsx watch src/server/index.ts\" \"vite\"",
     "build": "vite build",
-    "start": "vite build && tsx src/server/index.ts",
+    "prestart": "npm run build",
+    "start": "tsx src/server/index.ts",
     "serve": "tsx src/server/index.ts",
     "typecheck": "tsc --noEmit",
     "sim": "tsx scripts/simulate.ts",

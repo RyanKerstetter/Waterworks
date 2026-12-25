@@ -1,4 +1,4 @@
-// Board geometry and placement rules for Spillway, following the classic leaky-pipe rules.
+// Board geometry and placement rules for Waterworks, following the classic leaky-pipe rules.
 // Pure functions, used by the server (authoritative) and by the client (highlighting legal spots).
 // Boards are unbounded: a sparse map from "x,y" to tile, with the spigot (valve) at 0,0.
 

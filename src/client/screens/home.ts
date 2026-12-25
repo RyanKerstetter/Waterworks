@@ -11,7 +11,7 @@ export interface HomeActions {
   dismissInvite(): void;
 }
 
-export const savedName = () => localStorage.getItem('spillway.name') ?? '';
+export const savedName = () => localStorage.getItem('waterworks.name') ?? '';
 
 export function segmented(
   values: number[],
@@ -72,7 +72,7 @@ export class HomeScreen {
         toast('Enter a name first.', 'bad');
         return null;
       }
-      localStorage.setItem('spillway.name', name);
+      localStorage.setItem('waterworks.name', name);
       return name;
     };
 
@@ -102,7 +102,7 @@ export class HomeScreen {
       void run(() => actions.join(code, name));
     };
 
-    const logo = h('div', { class: 'logo' }, h('h1', null, 'SPILLWAY'));
+    const logo = h('div', { class: 'logo' }, h('h1', null, 'WATERWORKS'));
     const nameRow = h('label', { class: 'field' }, h('span', { class: 'label' }, 'Name'), nameInput);
 
     let body: HTMLElement;

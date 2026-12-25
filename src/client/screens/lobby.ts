@@ -58,7 +58,7 @@ export class LobbyScreen {
       h(
         'header',
         { class: 'lobby-head' },
-        h('h1', { class: 'brand-title' }, 'SPILLWAY'),
+        h('h1', { class: 'brand-title' }, 'WATERWORKS'),
         this.chip.el,
         h('div', { class: 'spacer' }),
         h('button', { class: 'btn steel small', onclick: () => showRules(this.v ? effectiveLength(this.v.minLength, Math.max(2, this.v.members.filter((m) => !m.spectator).length)) : undefined) }, 'How to play'),

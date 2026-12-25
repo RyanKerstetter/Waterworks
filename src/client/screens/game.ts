@@ -164,7 +164,7 @@ export class GameScreen {
     const top = h(
       'header',
       { class: 'topbar' },
-      h('div', { class: 'brand-title' }, 'SPILLWAY'),
+      h('div', { class: 'brand-title' }, 'WATERWORKS'),
       this.chip.el,
       this.bannerEl,
       h(

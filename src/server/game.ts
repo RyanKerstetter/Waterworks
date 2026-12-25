@@ -1,4 +1,4 @@
-// Server-side game engine for Spillway. One instance per running game.
+// Server-side game engine for Waterworks. One instance per running game.
 // Every move is validated here; clients only ever send intents.
 
 import { randomInt } from 'node:crypto';

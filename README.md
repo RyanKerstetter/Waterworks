@@ -1,4 +1,4 @@
-# Spillway
+# Waterworks
 
 An original multiplayer pipe-laying card game for 2–6 players, written in TypeScript
 (Node + Socket.IO server, Vite client). Build a leak-free pipeline from your spigot to your
@@ -17,6 +17,9 @@ npm start          # builds the client and serves everything on http://localhost
 The server prints the address other devices on your network can use, for example
 `http://192.168.1.217:3000`. Phones on the same Wi-Fi can open that address.
 
+`npm start` builds the client first. `npm run serve` skips the build. Set `PORT` or `HOST` in the environment to change
+where the server listens (default: port 3000 on every network interface).
+
 For development with hot reload: `npm run dev`, then open http://localhost:5173.
 
 ## Playing with friends
@@ -33,9 +36,21 @@ People who join after the game has started spectate until the next game.
 If you refresh or lose connection, you get your seat back automatically. If a
 disconnected player's turn comes up, it is skipped after 20 seconds.
 
+## Hosting
+
+The game runs on [Game Host](https://github.com/RyanKerstetter/Host), which gives it its own HTTPS address. On that server:
+
+```bash
+sudo gamehost add waterworks https://github.com/RyanKerstetter/Waterworks
+```
+
+- The host runs `npm ci`, `npm run build`, then `node --run start`, which skips `prestart` and so doesn't build again.
+- It sets `HOST` and `PORT`, and checks `/health`.
+- Every push to `main` goes live within a few minutes. Lobbies are kept in memory, so an update or restart ends any games in progress.
+
 ## Rules
 
-Spillway follows the classic leaky-pipe card game rules, with a few app-specific additions marked *(house rule)*.
+Waterworks follows the classic leaky-pipe card game rules, with a few app-specific additions marked *(house rule)*.
 
 **Goal.** Be the first to build a complete, leak-free pipeline from your spigot to your spout.
 The pipeline needs a minimum number of pipe cards between spigot and spout (caps don't count):

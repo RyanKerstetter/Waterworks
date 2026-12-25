@@ -10,16 +10,18 @@ try {
   process.exit(1);
 }
 
+// The game host sets HOST and PORT. The default HOST lets other devices on the network join.
+const HOST = process.env.HOST || '0.0.0.0';
 const PORT = Number(process.env.PORT) || 3000;
 const { http } = createGameServer();
 
-http.listen(PORT, '0.0.0.0', () => {
+http.listen(PORT, HOST, () => {
   const lines = [
     '',
-    '  Spillway server running',
+    '  Waterworks server running',
     '',
     `  On this computer:   http://localhost:${PORT}`,
-    ...lanAddresses().map((ip) => `  On your network:    http://${ip}:${PORT}`),
+    ...(HOST === '0.0.0.0' ? lanAddresses() : []).map((ip) => `  On your network:    http://${ip}:${PORT}`),
     '',
     `  Deck: ${deckSize(deck)} cards from ${DECK_FILE}`,
     '',

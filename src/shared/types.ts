@@ -1,4 +1,4 @@
-// Types shared by the Spillway server and client.
+// Types shared by the Waterworks server and client.
 
 /**
  * Card shapes. Cards always stay upright and may only be turned end for end (rot 0 or 2),

@@ -1,4 +1,4 @@
-// Lobbies, chat, and the Socket.IO protocol for Spillway.
+// Lobbies, chat, and the Socket.IO protocol for Waterworks.
 
 import { randomInt, randomUUID } from 'node:crypto';
 import type { Server, Socket } from 'socket.io';

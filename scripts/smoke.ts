@@ -40,6 +40,10 @@ const call = <T = Record<string, unknown>>(c: Client, ev: string, payload: unkno
   new Promise<{ ok: boolean; error?: string } & T>((r) => c.s.emit(ev, payload, r));
 const tick = (ms = 60) => new Promise((r) => setTimeout(r, ms));
 
+console.log('Health');
+const health = await fetch(`${url}/health`, { redirect: 'manual' });
+check(health.status === 200 && (await health.text()) === 'ok', 'GET /health answers 200 "ok"');
+
 console.log('Lobby');
 const ana = await client('Ana');
 const bo = await client('Bo');

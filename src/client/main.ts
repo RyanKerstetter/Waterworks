@@ -22,7 +22,7 @@ interface Session {
   code: string;
   token: string;
 }
-const SESSION_KEY = 'spillway.session';
+const SESSION_KEY = 'waterworks.session';
 const session = {
   load(): Session | null {
     try {
@@ -119,7 +119,7 @@ function render(force = false) {
   }
   screen.update(view);
   setAddress(view ? view.code : invite);
-  document.title = view ? `Spillway · ${view.code}` : 'Spillway · a pipe-laying card game';
+  document.title = view ? `Waterworks · ${view.code}` : 'Waterworks · a pipe-laying card game';
 }
 
 // ---------------------------------------------------------------- socket

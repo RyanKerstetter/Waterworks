@@ -1,4 +1,4 @@
-﻿/* Spillway: plumber's workshop theme. Brass plates, blueprint boards, a wooden workbench. */
+﻿/* Waterworks: plumber's workshop theme. Brass plates, blueprint boards, a wooden workbench. */
 
 :root {
   --bg: #0d1a26;
@@ -593,7 +593,7 @@ kbd {
 .logo h1 {
   font-family: var(--display);
   font-weight: 400;
-  font-size: clamp(46px, 8vw, 92px);
+  font-size: max(min(11vw, 46px), min(8vw, 92px));
   margin: 0;
   line-height: 0.95;
   letter-spacing: 0.02em;
